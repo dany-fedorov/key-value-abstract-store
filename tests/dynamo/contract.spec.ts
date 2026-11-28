@@ -1,0 +1,108 @@
+import { DynamoDB, waitUntilTableExists } from '@aws-sdk/client-dynamodb';
+import { randomUUID } from 'node:crypto';
+import { DynamoCommitError, openDynamoJson } from '../../src';
+import { jsonContract } from '../contracts/json';
+
+const endpoint = process.env['KVAS_TEST_DYNAMODB_ENDPOINT'];
+if (!endpoint)
+  throw new Error(
+    'Set KVAS_TEST_DYNAMODB_ENDPOINT to a DynamoDB Local instance',
+  );
+const client = new DynamoDB({
+  endpoint,
+  region: 'us-east-1',
+  maxAttempts: 1,
+  credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
+});
+const table = 'kvas-test-' + randomUUID();
+
+beforeAll(async () => {
+  await client.createTable({
+    TableName: table,
+    BillingMode: 'PAY_PER_REQUEST',
+    KeySchema: [{ AttributeName: 'root_id', KeyType: 'HASH' }],
+    AttributeDefinitions: [{ AttributeName: 'root_id', AttributeType: 'S' }],
+  });
+  await waitUntilTableExists(
+    { client, minDelay: 1, maxDelay: 2, maxWaitTime: 10 },
+    { TableName: table },
+  );
+});
+
+afterAll(async () => {
+  try {
+    await client.deleteTable({ TableName: table });
+  } finally {
+    client.destroy();
+  }
+});
+
+jsonContract('DynamoDB', (options) =>
+  openDynamoJson(client, table, randomUUID(), options),
+);
+
+test('conditional writes preserve both racing sibling writes and allocate distinct keys', async () => {
+  const id = randomUUID();
+  const [left, right] = await Promise.all([
+    openDynamoJson(client, table, id, { initial: { left: true } }),
+    openDynamoJson(client, table, id, { initial: { right: true } }),
+  ]);
+  const seed = await left.get([]);
+  expect([{ left: true }, { right: true }]).toContainEqual(seed);
+  expect(await right.get([])).toEqual(seed);
+  await Promise.all([
+    left.set(['shared', 'left'], 1),
+    right.set(['shared', 'right'], 2),
+  ]);
+  expect(await left.get(['shared'])).toEqual({ left: 1, right: 2 });
+  const keys = await Promise.all([
+    left.push(['queue'], 'left'),
+    right.push(['queue'], 'right'),
+  ]);
+  expect(new Set(keys)).toEqual(new Set([0, 1]));
+  expect(await right.get(['queue', keys[0]!])).toBe('left');
+  expect(await right.get(['queue', keys[1]!])).toBe('right');
+});
+
+test('an oversized update leaves the previously committed root intact', async () => {
+  const store = await openDynamoJson(client, table, randomUUID(), {
+    initial: { small: true },
+  });
+  await expect(store.set(['large'], 'x'.repeat(400 * 1024))).rejects.toThrow(
+    /400 KiB/,
+  );
+  expect(await store.get([])).toEqual({ small: true });
+});
+
+test.each([
+  'ConditionalCheckFailedException',
+  'ProvisionedThroughputExceededException',
+])(
+  'an SDK retry ending in %s does not replay a committed push',
+  async (name) => {
+    const id = randomUUID();
+    const observer = await openDynamoJson(client, table, id);
+    const writer = await openDynamoJson(
+      {
+        getItem: (input) => client.getItem(input),
+        async putItem(input) {
+          await client.putItem(input);
+          try {
+            return await client.putItem(input);
+          } catch (error) {
+            throw Object.assign(error as Error, {
+              name,
+              $metadata: { attempts: 2, httpStatusCode: 400 },
+            });
+          }
+        },
+      },
+      table,
+      id,
+    );
+    await expect(writer.push(['queue'], 'once')).rejects.toBeInstanceOf(
+      DynamoCommitError,
+    );
+    expect(await observer.get(['queue'])).toEqual(['once']);
+  },
+);

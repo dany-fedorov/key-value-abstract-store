@@ -27,6 +27,7 @@ if (process.argv[2] === 'clean') {
     license,
     main: './index.js',
     types: './index.d.ts',
+    browser: { './file/adapter.js': false, './dynamo/adapter.js': false },
     files: ['**/*.js', '**/*.d.ts', 'README.md'],
   };
   fs.copyFileSync(path.join(root, 'README.md'), path.join(dist, 'README.md'));
