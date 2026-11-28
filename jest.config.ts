@@ -13,6 +13,7 @@ const config: Config.InitialOptions = {
   },
   testRegex: '/(tests|src)/.*.(test|spec)(\\..+)?\\.ts$',
   'collectCoverageFrom': ['src/**/*.ts'],
+  testPathIgnorePatterns: ['/node_modules/', '/tests/postgres/'],
   moduleNameMapper: {
     '^@in-memory-json(.*)$': '<rootDir>/src/implementations/in-memory-json$1',
     '^@core(.*)$': '<rootDir>/src/core$1',
