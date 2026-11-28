@@ -10,17 +10,30 @@ export interface PostgresPool {
   connect(): Promise<PostgresClient>;
 }
 
+export class PostgresCommitError extends Error {
+  constructor(readonly cause: unknown) {
+    super('PostgreSQL commit outcome is unknown. Read the store before retrying.');
+    this.name = 'PostgresCommitError';
+  }
+}
+
 export async function transaction<T>(
   pool: PostgresPool,
   begin: string,
   run: (client: PostgresClient) => Promise<T>,
+  reportUnknownCommit = false,
 ): Promise<T> {
   const client = await pool.connect();
   let discard = false;
   try {
     await client.query(begin);
     const value = await run(client);
-    await client.query('COMMIT');
+    try {
+      await client.query('COMMIT');
+    } catch (error) {
+      discard = true;
+      throw reportUnknownCommit ? new PostgresCommitError(error) : error;
+    }
     return value;
   } catch (error) {
     try {

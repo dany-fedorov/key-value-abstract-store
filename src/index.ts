@@ -14,3 +14,7 @@ export type {
   JsonPrimitive,
   JsonValue,
 } from './json/types';
+export { openPostgresJson } from './postgres/adapter';
+export { installPostgresSchema } from './postgres/schema';
+export { PostgresCommitError } from './postgres/session';
+export type { PostgresClient, PostgresPool } from './postgres/session';

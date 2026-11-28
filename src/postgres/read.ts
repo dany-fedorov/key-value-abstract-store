@@ -17,7 +17,7 @@ import type { PostgresClient, PostgresPool } from './session';
 
 type Reader = Pick<AsyncJsonDriver, 'inspect' | 'keys' | 'readSubtree'>;
 
-async function lookup(
+export async function lookup(
   client: PostgresClient,
   rootId: string,
   path: Path<JsonKey>,
