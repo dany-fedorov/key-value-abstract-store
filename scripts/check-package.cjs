@@ -1,0 +1,114 @@
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const consumer = fs.mkdtempSync(path.join(os.tmpdir(), 'kvas-consumer-'));
+const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+
+/**
+ * @param {string} command
+ * @param {string[]} args
+ * @param {string} cwd
+ */
+function run(command, args, cwd) {
+  return execFileSync(command, args, {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      npm_config_cache: path.join(consumer, '.npm-cache'),
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+}
+
+try {
+  run(npm, ['run', 'build'], root);
+  /** @type {{ filename: string, files: { path: string }[] }[]} */
+  const entries = JSON.parse(
+    run(
+      npm,
+      ['pack', './dist', '--offline', '--json', '--pack-destination', consumer],
+      root,
+    ),
+  );
+  const [packed] = entries;
+  assert.ok(packed);
+  assert.ok(packed.files.some(({ path: file }) => file === 'index.d.ts'));
+  assert.ok(!packed.files.some(({ path: file }) => file.includes('/tests/')));
+  fs.writeFileSync(path.join(consumer, 'package.json'), '{"private":true}');
+  run(
+    npm,
+    [
+      'install',
+      '--offline',
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      path.join(consumer, packed.filename),
+    ],
+    consumer,
+  );
+
+  const { createRequire } = require('node:module');
+  const fromConsumer = createRequire(path.join(consumer, 'package.json'));
+  const pkg = fromConsumer('key-value-abstract-store');
+  const legacy = fromConsumer(
+    'key-value-abstract-store/implementations/in-memory-json',
+  );
+  assert.equal(
+    legacy.KvasInMemoryJsonDataSource,
+    pkg.inMemoryJson.KvasInMemoryJsonDataSource,
+  );
+  assert.equal(
+    fromConsumer('key-value-abstract-store/index.js').memoryJson,
+    pkg.memoryJson,
+  );
+  const legacyStore = legacy.KvasInMemoryJsonDataSource.createSyncDataSource();
+  legacyStore.setJSO(['legacy'], 7);
+  assert.equal(legacyStore.getJSO(['legacy']).prop.value, 7);
+  const store = pkg.memoryJson();
+  store.set(['a', 1], null);
+  assert.deepEqual(store.get([]), { a: [, null] });
+  assert.throws(() => fromConsumer.resolve('pg'), { code: 'MODULE_NOT_FOUND' });
+
+  fs.writeFileSync(
+    path.join(consumer, 'consumer.ts'),
+    [
+      "import { memoryJsonAsync, memoryTree, leaf } from 'key-value-abstract-store';",
+      "import type { AsyncJsonStore, SyncTree } from 'key-value-abstract-store';",
+      "import { KvasMap } from 'key-value-abstract-store/core';",
+      'const store: AsyncJsonStore = memoryJsonAsync();',
+      "const tree: SyncTree<symbol, Uint8Array, 'directory'> = memoryTree({ rootKind: 'directory', parentKind: () => 'directory' });",
+      'tree.set([Symbol()], leaf(Uint8Array.of(1)));',
+      'void store.get([]);',
+      'void KvasMap;',
+    ].join('\n'),
+  );
+  run(
+    process.execPath,
+    [
+      path.join(root, 'node_modules/typescript/bin/tsc'),
+      '--noEmit',
+      '--strict',
+      '--target',
+      'es2020',
+      '--module',
+      'commonjs',
+      'consumer.ts',
+    ],
+    consumer,
+  );
+  console.log(`Installed and verified ${packed.filename}`);
+} catch (error) {
+  if (error && typeof error === 'object' && 'stdout' in error) {
+    const { stdout } = /** @type {{ stdout?: string }} */ (error);
+    if (stdout) process.stderr.write(stdout);
+  }
+  throw error;
+} finally {
+  fs.rmSync(consumer, { recursive: true, force: true });
+}
