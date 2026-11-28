@@ -1,16 +1,15 @@
 {
   "name": "key-value-abstract-store",
-  "version": "0.1.7",
-  "description": "Very abstract nested key-value store for TypeScript.",
-  "main": "./lib/index.js",
+  "version": "0.2.0",
+  "description": "Scoped TypeScript trees and a nested JSON store for memory and PostgreSQL.",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "scripts": {
     "test": "NODE_OPTIONS='--stack-trace-limit=1000' ./node_modules/.bin/jest",
     "test:postgres": "jest --config jest.postgres.config.ts",
-    "build": "tsc -p ./tsconfig.build.json && tsconfig-replace-paths --project tsconfig.paths.json -s ./src",
-    "prepare-me": "rm -rf ./dist && npm run build",
-    "prepublish-me": "npm run prepare-me && rm -fr ./npm-module && mv dist ./npm-module && cp package.json ./npm-module && cp README.md ./npm-module",
-    "publish-me": "npm run prepublish-me && cd npm-module && npm publish --access public",
-    "postpublish-me": "rm -fr npm-module",
+    "build": "node scripts/stage-package.cjs clean && tsc -p ./tsconfig.build.json && tsconfig-replace-paths --project tsconfig.paths.json -s ./src && node scripts/stage-package.cjs",
+    "publish-me": "npm run build && npm publish ./dist",
     "build-watch": "chokidar './src/**/*.ts' -c 'npm run build' -i './node_modules/**/*' --initial",
     "tsfile": "ts-node -r tsconfig-paths/register -T"
   },
@@ -46,10 +45,8 @@
     "prettier": "2.7.1",
     "ts-jest": "^28.0.5",
     "ts-node": "^10.8.2",
+    "tsconfig-paths": "^3.14.2",
+    "tsconfig-replace-paths": "^0.0.11",
     "typescript": "^4.7.4"
-  },
-  "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.188.0",
-    "tsconfig-replace-paths": "^0.0.11"
   }
 }

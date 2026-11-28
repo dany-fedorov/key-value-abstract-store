@@ -1,0 +1,37 @@
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const dist = path.join(root, 'dist');
+if (process.argv[2] === 'clean') {
+  fs.rmSync(dist, { recursive: true, force: true });
+} else {
+  const {
+    name,
+    version,
+    description,
+    repository,
+    publishConfig,
+    keywords,
+    author,
+    license,
+  } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const manifest = {
+    name,
+    version,
+    description,
+    repository,
+    publishConfig,
+    keywords,
+    author,
+    license,
+    main: './index.js',
+    types: './index.d.ts',
+    files: ['**/*.js', '**/*.d.ts', 'README.md'],
+  };
+  fs.copyFileSync(path.join(root, 'README.md'), path.join(dist, 'README.md'));
+  fs.writeFileSync(
+    path.join(dist, 'package.json'),
+    JSON.stringify(manifest, null, 2) + '\n',
+  );
+}
