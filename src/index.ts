@@ -18,3 +18,13 @@ export { openPostgresJson } from './postgres/adapter';
 export { installPostgresSchema } from './postgres/schema';
 export { PostgresCommitError } from './postgres/session';
 export type { PostgresClient, PostgresPool } from './postgres/session';
+export { openSqliteJson } from './sqlite/adapter';
+export type { SqliteDatabase } from './sqlite/adapter';
+export { FileCommitError, openFileJson } from './file/adapter';
+export type { FileJsonOptions } from './file/adapter';
+export {
+  openDynamoJson,
+  DynamoCommitError,
+  DynamoWriteConflictError,
+} from './dynamo/adapter';
+export type { DynamoJsonClient, DynamoJsonOptions } from './dynamo/adapter';

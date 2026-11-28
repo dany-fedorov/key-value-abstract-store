@@ -11,11 +11,21 @@ import {
 } from './policy';
 import { asyncJsonView, syncJsonView } from './store';
 import type { SyncJsonDriver, SyncJsonStore, AsyncJsonStore } from './store';
-import type { JsonBranch, JsonKey, JsonOptions, JsonPrimitive } from './types';
+import type {
+  JsonBranch,
+  JsonKey,
+  JsonNode,
+  JsonOptions,
+  JsonPrimitive,
+} from './types';
 
-function memoryJsonDriver(options?: JsonOptions): SyncJsonDriver {
+export function memoryJsonDriver(
+  options?: JsonOptions,
+  snapshot?: JsonNode,
+): SyncJsonDriver {
   const initial =
-    options?.initial === undefined ? undefined : encodeJson(options.initial);
+    snapshot ??
+    (options?.initial === undefined ? undefined : encodeJson(options.initial));
   if (initial?.kind === 'leaf')
     throw new InvalidNodeError('A JSON root must be an object or an array');
   const driver = createMemoryDriver<JsonKey, JsonPrimitive, JsonBranch>(

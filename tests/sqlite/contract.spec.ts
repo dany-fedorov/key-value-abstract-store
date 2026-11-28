@@ -1,0 +1,80 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openSqliteJson } from '../../src';
+import type { SqliteDatabase } from '../../src';
+import { jsonContract } from '../contracts/json';
+
+type Database = SqliteDatabase & { close(): void };
+const runtime = process as NodeJS.Process & {
+  getBuiltinModule(
+    id: string,
+  ): { DatabaseSync: new (path: string) => Database } | undefined;
+};
+const sqlite = runtime.getBuiltinModule?.('node:sqlite');
+if (!sqlite)
+  throw new Error('Run SQLite integration tests with Node 24 or newer');
+const { DatabaseSync } = sqlite;
+const databases: Database[] = [];
+const directory = mkdtempSync(join(tmpdir(), 'kvas-sqlite-'));
+
+function connect(path = ':memory:') {
+  const db = new DatabaseSync(path);
+  databases.push(db);
+  return db;
+}
+
+afterEach(() => {
+  for (const db of databases.splice(0)) db.close();
+});
+afterAll(() => rmSync(directory, { recursive: true, force: true }));
+
+jsonContract('SQLite', (options) => openSqliteJson(connect(), 'test', options));
+
+test('two independent connections observe committed changes and keep other roots isolated', () => {
+  const filename = join(directory, 'shared.db');
+  const first = openSqliteJson(connect(filename), '\0\uD800');
+  const second = openSqliteJson(connect(filename), '\0\uD800', {
+    initial: { ignored: 1 },
+  });
+  const other = openSqliteJson(connect(filename), '\0\uFFFD');
+  first.set(['array', 3], null);
+  second.delete(['array', 3]);
+  expect(first.push(['array'], 'append')).toBe(4);
+  expect(second.get(['array'])).toStrictEqual([, , , , 'append']);
+  expect(other.get([])).toEqual({});
+});
+
+test('a busy writer and an aborted SQLite statement preserve prior state', () => {
+  const filename = join(directory, 'rollback.db');
+  const connection = connect(filename);
+  const held = connect(filename);
+  const store = openSqliteJson(connection, 'root', { initial: { keep: 1 } });
+
+  held.exec('BEGIN IMMEDIATE');
+  try {
+    expect(() => store.set(['busy'], 2)).toThrow(/locked|busy/i);
+  } finally {
+    held.exec('ROLLBACK');
+  }
+
+  connection.exec(`CREATE TRIGGER fail_snapshot BEFORE UPDATE ON kvas_json_roots
+    BEGIN SELECT RAISE(ABORT, 'write aborted'); END`);
+  expect(() => store.set(['failed', 'child'], 3)).toThrow('write aborted');
+  expect(store.get([])).toEqual({ keep: 1 });
+  connection.exec('DROP TRIGGER fail_snapshot');
+  expect(store.push(['queue'], 'ok')).toBe(0);
+});
+
+test('an ignored update does not report an allocated key and corrupt rows fail at open', () => {
+  const db = connect();
+  const store = openSqliteJson(db, 'root');
+  db.exec(`CREATE TRIGGER ignore_snapshot BEFORE UPDATE ON kvas_json_roots
+    BEGIN SELECT RAISE(IGNORE); END`);
+  expect(() => store.push(['queue'], 'ignored')).toThrow('affected no rows');
+  expect(store.get([])).toEqual({});
+  db.exec(
+    "DROP TRIGGER ignore_snapshot; UPDATE kvas_json_roots SET snapshot = 'broken'",
+  );
+  expect(() => openSqliteJson(db, 'root')).toThrow(/snapshot/i);
+});

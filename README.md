@@ -1,34 +1,47 @@
 # KVAS
 
-KVAS is a TypeScript library for nested, path-based data. Use a JSON store to work with JavaScript objects and arrays in memory or PostgreSQL. Use a generic tree for your own key types, branch kinds and leaf values.
+**Write to a nested path. Choose where the data lives.**
 
-## JSON stores
+KVAS gives TypeScript applications one API for nested objects and arrays in memory, a local file, SQLite, PostgreSQL, or DynamoDB. Set a value deep in a tree and KVAS creates the missing parents. Use the same application code with an in-memory store in tests and a persistent store in production. For data beyond JSON, the generic tree API supports your own keys, branch types, and leaf values.
 
-```ts
-import { memoryJsonAsync } from 'key-value-abstract-store';
-import type { AsyncJsonStore } from 'key-value-abstract-store';
-
-async function editPreferences(store: AsyncJsonStore) {
-  const user = store.at(['users', 'ada']);
-  await user.set(['preferences', 'theme'], 'dark');
-
-  const key = await user.push(['drafts'], { title: 'First draft' });
-  await user.set(['drafts', key, 'title'], 'Ready for review');
-  return user.get([]);
-}
-
-await editPreferences(memoryJsonAsync());
+```sh
+npm install key-value-abstract-store
 ```
 
-Use `memoryJson()` for synchronous calls. Both memory factories return a ready-to-use store. All paths are arrays of literal segments. Strings select object keys, including strings like `"0"` and `"a.b"`. Numbers select array indexes. Writing a missing path creates the required parents. A scalar in the way is replaced by default. Set `onScalar: 'error'` when opening the store to reject that write. A segment incompatible with an existing object or array raises `TreePathError`.
+## Examples
 
-An empty path addresses the current view. `at(path)` creates a live view without reading or creating data. The absolute root can be read and pushed to, rejects replacement, and returns false from deletion. A scoped root can be replaced or deleted.
+### Write to a nested path
 
-`get` returns a detached subtree, with `undefined` for absence. Array deletions leave holes without shifting later indexes. Holes read as `undefined`, and stored `null` reads as `null`. Array pushes return the previous length. Object pushes return a decimal string one greater than the largest present canonical decimal key, starting at `"0"`. Pushing to a missing collection creates an array.
+```ts
+import { memoryJson } from 'key-value-abstract-store';
 
-For shallow access, use `store.tree.inspect(path)` or iterate `store.tree.keys(path)`. Inspection of a branch reads its kind and metadata. Key iteration visits the immediate children. `get(path)` materializes all values below the selected node.
+const store = memoryJson();
+const user = store.at(['users', 'ada']);
 
-## Generic trees
+user.set(['preferences', 'theme'], 'dark');
+const draft = user.push(['drafts'], { title: 'First draft' });
+user.set(['drafts', draft, 'title'], 'Ready for review');
+
+console.log(user.get([]));
+// { preferences: { theme: 'dark' }, drafts: [{ title: 'Ready for review' }] }
+```
+
+### Use the same code in a test and on disk
+
+```ts
+import { memoryJsonAsync, openFileJson } from 'key-value-abstract-store';
+import type { AsyncJsonStore } from 'key-value-abstract-store';
+
+async function setTheme(store: AsyncJsonStore, theme: string) {
+  await store.set(['preferences', 'theme'], theme);
+  return store.get(['preferences', 'theme']);
+}
+
+await setTheme(memoryJsonAsync(), 'light');
+await setTheme(await openFileJson('./settings.kvas.json'), 'dark');
+```
+
+### Navigate a tree of binary data
 
 ```ts
 import { leaf, memoryTreeAsync } from 'key-value-abstract-store';
@@ -46,9 +59,128 @@ const logo = await assets.inspect(['logo']);
 if (logo.kind === 'leaf') console.log(logo.value.byteLength);
 ```
 
-`inspect` distinguishes missing nodes, leaves, and branches. Use `branch(kind, entries)` to replace a subtree, including an empty branch. Generic memory trees retain opaque leaf values by reference. Use `memoryTree` for synchronous operations and ordinary iterables.
+## API reference
 
-Adapters implement methods that receive complete root-relative paths. Pass the driver to `syncTree` or `asyncTree` to get composable views. Providing `inspect` and `keys` exposes a read-only tree. Providing `set` and `delete` adds writes. A writable adapter can also expose `push` when it supports key allocation.
+### JSON stores
+
+`SyncJsonStore` returns values directly. `AsyncJsonStore` returns promises, with async iterables for tree keys. Both create a scoped view synchronously with `at(path)`.
+
+| Method | Result |
+| --- | --- |
+| `get(path)` | A detached subtree or `undefined` if the path is absent. A stored `null` is returned as `null`. |
+| `set(path, value)` | Replaces the value and returns void. Missing parents are created as needed. |
+| `delete(path)` | Returns whether a value was removed. |
+| `push(path, value)` | Adds a child and returns its generated key. A missing collection becomes an array. |
+| `at(path)` | A live view relative to the path. Creating the view performs no I/O. |
+| `tree` | The tree interface for the same data and scope. Use `tree.inspect(path)` for a node and `tree.keys(path)` for its immediate keys. |
+
+Paths are arrays of literal segments. Strings address object properties, so `'0'` and `'a.b'` are literal keys. Numbers address array indexes from 0 through 4294967294. A segment that does not match an existing container raises `TreePathError`. A write replaces a scalar that blocks a deeper path by default. Pass `onScalar: 'error'` when opening the store to reject that write instead.
+
+An empty path addresses the current view. At the absolute root, `set([])` raises `RootMutationError`, `delete([])` returns false, and `get([])` and `push([])` work normally. A scoped root can be replaced or deleted.
+
+Deleting an array index leaves a hole without shifting subsequent indexes or reducing the array length. Array pushes return the previous length. Object pushes return a decimal string one greater than the largest present canonical decimal key, starting at `'0'` if there are none. Object keys such as `'01'` are ordinary properties and do not affect key allocation.
+
+All adapters accept `JsonOptions` with `initial` for seeding a new root and `onScalar` for handling blocking scalars. An unseeded root starts as `{}`. Values must be plain objects, arrays, strings, finite numbers, booleans, or `null`. KVAS accepts sparse arrays and rejects cycles, explicit `undefined`, and other values with `InvalidNodeError`. Both inputs and JSON snapshots are detached from stored data.
+
+### Choose a backend
+
+| Backend | Factory | Best fit |
+| --- | --- | --- |
+| Memory | `memoryJson(options?)` or `memoryJsonAsync(options?)` | Tests, temporary state, and tools that can keep their data in process |
+| Filesystem | `await openFileJson(filename, options?)` | Local CLI state and small documents |
+| SQLite | `openSqliteJson(db, rootId, options?)` | Embedded applications that already use SQLite or need multiple named documents |
+| PostgreSQL | `await openPostgresJson(pool, rootId, options?)` | Shared databases and large trees where shallow reads should avoid loading the whole document |
+| DynamoDB | `await openDynamoJson(client, tableName, rootId, options?)` | Small documents in AWS applications using DynamoDB |
+
+Filesystem, SQLite, and DynamoDB load the encoded document for each operation, including key listing. Their encoding preserves holes and array length separately from present values. PostgreSQL stores individual nodes. Its shallow reads visit only the requested node or its immediate keys, and a subtree read loads the selected subtree.
+
+#### Filesystem
+
+`openFileJson` opens one root at a regular file in an existing directory. KVAS manages the file format and serializes cooperating writers with a sibling `.kvas-lock` directory. It syncs a temporary file and atomically replaces the snapshot, so readers see the previous or next complete document. On systems that support directory synchronization, KVAS syncs the parent after rename.
+
+`FileJsonOptions.lockTimeoutMs` defaults to 5000. A process that exits while holding the lock may leave the directory behind. Remove it only after confirming that no process holds the lock. Use a local filesystem that supports atomic rename and directory creation, and use the same file path across writers.
+
+If a post-rename sync or lock cleanup fails, the operation can raise `FileCommitError`. Re-read the snapshot before retrying a write.
+
+#### SQLite
+
+This example uses the built-in `node:sqlite` API on Node 24.
+
+```ts
+import { DatabaseSync } from 'node:sqlite';
+import { openSqliteJson } from 'key-value-abstract-store';
+
+const db = new DatabaseSync('app.db');
+try {
+  db.exec('PRAGMA busy_timeout = 5000');
+  const store = openSqliteJson(db, 'settings');
+  store.set(['theme'], 'dark');
+} finally {
+  db.close();
+}
+```
+
+Pass a synchronous connection with `exec` and `prepare`, such as Node's `DatabaseSync`. KVAS creates `kvas_json_roots` and uses `BEGIN IMMEDIATE` for writes. SQLite allows one writer per database. Configure the connection's busy timeout for your workload, call the store outside existing transactions on that connection, and close the connection when finished.
+
+#### PostgreSQL
+
+Install the client with `npm install pg`.
+
+```ts
+import { Pool } from 'pg';
+import { installPostgresSchema, openPostgresJson } from 'key-value-abstract-store';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+try {
+  await installPostgresSchema(pool);
+  const store = await openPostgresJson(pool, 'settings');
+  await store.set(['theme'], 'dark');
+} finally {
+  await pool.end();
+}
+```
+
+Run `installPostgresSchema(pool)` before opening a root, using a role that can create the schema. Schema installation is idempotent on the current version. Root IDs support up to 1,024 bytes when JSON-encoded. KVAS locks one root for each write. Writes to other roots can proceed independently. Multi-query reads use a snapshot. Close a key iterator or consume it to completion to release its checked-out connection.
+
+If a connection fails during commit, the store can throw `PostgresCommitError`. Re-read the stored state before retrying a write.
+
+#### DynamoDB
+
+Install the client with `npm install @aws-sdk/client-dynamodb`.
+
+```ts
+import { DynamoDB } from '@aws-sdk/client-dynamodb';
+import { openDynamoJson } from 'key-value-abstract-store';
+
+const client = new DynamoDB({ maxAttempts: 1 });
+try {
+  const store = await openDynamoJson(client, 'kvas-settings', 'settings');
+  await store.set(['theme'], 'dark');
+} finally {
+  client.destroy();
+}
+```
+
+Create a table with a string partition key named `root_id` and no sort key. Each root occupies one item. The DynamoDB 400 KiB item limit includes the encoded document, keys, and metadata. Root IDs support up to 2,048 bytes when JSON-encoded.
+
+KVAS uses strongly consistent reads and conditional writes. For retries after an ordinary write conflict, set `DynamoJsonOptions.maxWriteAttempts`, which defaults to 16. Exhausted conflicts raise `DynamoWriteConflictError`. Configure the supplied client to attempt each request once, so KVAS can distinguish contention from transport failures. An uncertain update can raise `DynamoCommitError`. Re-read before retrying a push.
+
+For a global table with multi-Region eventual consistency, access each root from one Region. Competing writes in different Regions can both succeed locally before replication resolves the conflict. [DynamoDB global table consistency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_HowItWorks.html)
+
+### Generic trees and custom drivers
+
+| Operation | Result |
+| --- | --- |
+| `inspect(path)` | `{ kind: 'missing' }`, `{ kind: 'leaf', value }`, or `{ kind: 'branch', branchKind }`. |
+| `keys(path)` | An iterable of immediate keys. A missing node yields no keys, and a leaf raises `TreePathError`. Key order is unspecified. |
+| `at(path)` | A view with the same read, write, and allocation capabilities as the parent. |
+| `set(path, input)` | Replaces a node on a writable tree. Use `leaf(value)` for opaque data or `branch(kind, entries)` for a subtree. |
+| `delete(path)` | Removes a node and its descendants on a writable tree, returning a boolean. |
+| `push(path, input)` | Returns the allocated key on trees whose drivers support allocation. |
+
+`memoryTree` and `memoryTreeAsync` accept a `rootKind` and a `parentKind(path, nextKey)` function that selects a branch type for missing parents. Generic memory trees retain opaque leaf values by reference, including `undefined` or binary data.
+
+Wrap a custom driver with `syncTree(driver)` or `asyncTree(driver)`. Drivers receive full root-relative paths, and they define the supported keys and branch rules. A read-only driver supplies `inspect` and `keys`. Add `set` and `delete` for writes and `push` for key allocation. Sync drivers return ordinary values and iterables. Async drivers return promises and async iterables.
 
 ```ts
 import { asyncTree } from 'key-value-abstract-store';
@@ -59,54 +191,22 @@ const tree = asyncTree({
   },
   async *keys(_path: readonly string[]) {},
 });
-await tree.at(['assets']).inspect(['logo']); // { kind: 'leaf', value: 'assets/logo' }
+
+await tree.at(['assets']).inspect(['logo']);
+// { kind: 'leaf', value: 'assets/logo' }
 ```
 
-## PostgreSQL
+## Development
 
-```ts
-import { Pool } from 'pg';
-import { installPostgresSchema, openPostgresJson } from 'key-value-abstract-store';
-
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-try {
-  // Run schema installation with a role that can create the kvas schema.
-  await installPostgresSchema(pool);
-  const store = await openPostgresJson(pool, 'app-preferences');
-  await editPreferences(store);
-} finally {
-  await pool.end();
-}
-```
-
-Install `pg` in the application using PostgreSQL. The application owns the pool, its connection settings and teardown. Run schema installation before opening roots. It is idempotent on the current schema version. Each root ID identifies one persisted document and can use up to 1,024 bytes when JSON-encoded. The `initial` option seeds a new root only, and `onScalar` applies to each opened handle.
-
-Each write commits atomically within one root. Writes to that root wait on the same row lock. Other roots can write independently. Multi-query reads use one snapshot. Iterating keys keeps a checked-out connection until the iterator finishes or is closed. Use `for await` or call `return()` when stopping an iterator manually. If a connection fails during commit, a write can reject with `PostgresCommitError`. Check the stored state before retrying, especially after a push.
-
-## Migrating from 0.1
-
-The `core` and `inMemoryJson` namespaces and legacy deep imports remain available.
-
-| Existing call | New call | Behavior |
-| --- | --- | --- |
-| `ds.getJSO(p).prop.value` | `store.get(p)` | Returns a detached snapshot or `undefined`. |
-| `ds.get(p).prop` | `store.tree.inspect(p)` | Narrow by `kind`, then use `at(p)` to continue navigating. |
-| `ds.setJSO(p, v)` | `store.set(p, v)` | Returns void. |
-| `ds.pushJSO(p, v).key` | `store.push(p, v)` | Returns the key directly. |
-| `ds.delete(p).found` | `store.delete(p)` | Returns a boolean. |
-| `.sync()` or `.promise()` | Choose a sync or async factory | The selected mode applies to all operations. |
-
-## Development and release
-
-Use pnpm 7 with the checked-in lockfile. Point the PostgreSQL suite at a disposable database using a role that can create the schema.
+Use pnpm 7 with the checked-in lockfile. The SQLite integration tests use `node:sqlite` on Node 24 or newer. Point the PostgreSQL and DynamoDB suites at disposable services.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm run test --runInBand
+pnpm run test:sqlite --runInBand
 KVAS_TEST_DATABASE_URL=postgresql://localhost/kvas_test pnpm run test:postgres --runInBand
+KVAS_TEST_DYNAMODB_ENDPOINT=http://localhost:8000 pnpm run test:dynamo --runInBand
 pnpm exec tsc --noEmit -p tsconfig.json
 pnpm run build
 node scripts/check-package.cjs
 ```
-
-The build stages a publishable package in `dist`. Its layout preserves the existing deep imports. After verification, run `npm publish ./dist` from the checkout to publish the staged package.

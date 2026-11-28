@@ -73,19 +73,27 @@ try {
   const store = pkg.memoryJson();
   store.set(['a', 1], null);
   assert.deepEqual(store.get([]), { a: [, null] });
+  for (const factory of ['openFileJson', 'openSqliteJson', 'openDynamoJson']) {
+    assert.equal(typeof pkg[factory], 'function');
+  }
   assert.throws(() => fromConsumer.resolve('pg'), { code: 'MODULE_NOT_FOUND' });
+  assert.throws(() => fromConsumer.resolve('@aws-sdk/client-dynamodb'), {
+    code: 'MODULE_NOT_FOUND',
+  });
 
   fs.writeFileSync(
     path.join(consumer, 'consumer.ts'),
     [
       "import { memoryJsonAsync, memoryTree, leaf } from 'key-value-abstract-store';",
       "import type { AsyncJsonStore, SyncTree } from 'key-value-abstract-store';",
+      "import { openFileJson, openSqliteJson, openDynamoJson } from 'key-value-abstract-store';",
       "import { KvasMap } from 'key-value-abstract-store/core';",
       'const store: AsyncJsonStore = memoryJsonAsync();',
       "const tree: SyncTree<symbol, Uint8Array, 'directory'> = memoryTree({ rootKind: 'directory', parentKind: () => 'directory' });",
       'tree.set([Symbol()], leaf(Uint8Array.of(1)));',
       'void store.get([]);',
       'void KvasMap;',
+      'void [openFileJson, openSqliteJson, openDynamoJson];',
     ].join('\n'),
   );
   run(
