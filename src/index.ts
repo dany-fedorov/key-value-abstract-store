@@ -5,3 +5,12 @@ export * from './tree/scope';
 export * from './tree/errors';
 export { memoryTree, memoryTreeAsync } from './tree/memory';
 export type { MemoryTreeOptions } from './tree/memory';
+export { memoryJson, memoryJsonAsync } from './json/memory';
+export type { SyncJsonStore, AsyncJsonStore } from './json/store';
+export type {
+  JsonKey,
+  JsonBranch,
+  JsonOptions,
+  JsonPrimitive,
+  JsonValue,
+} from './json/types';
