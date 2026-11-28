@@ -53,3 +53,17 @@ test('async inspection and iteration preserve adapter errors', async () => {
     failure,
   );
 });
+
+test('an async driver may fail while creating its iterator', async () => {
+  const failure = new Error('cannot acquire iterator');
+  const view = asyncTree({
+    async inspect(_path: readonly string[]) {
+      return { kind: 'missing' } as const;
+    },
+    keys(_path: readonly string[]): AsyncIterable<string> {
+      throw failure;
+    },
+  });
+  const keys = view.keys([]);
+  await expect(keys[Symbol.asyncIterator]().next()).rejects.toBe(failure);
+});

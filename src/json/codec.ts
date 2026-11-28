@@ -26,13 +26,14 @@ export function encodeJson(value: unknown): JsonNode {
     ancestors.add(current);
     let result: JsonNode;
     if (Array.isArray(current)) {
+      const length = current.length;
       const entries: [JsonKey, JsonNode][] = [];
       for (const key of Object.getOwnPropertyNames(current)) {
         const index = Number(key);
         if (isArrayIndex(index) && String(index) === key)
           entries.push([index, visit(current[index])]);
       }
-      result = branch({ type: 'array', length: current.length }, entries);
+      result = branch({ type: 'array', length }, entries);
     } else {
       const prototype = Object.getPrototypeOf(current);
       if (prototype !== Object.prototype && prototype !== null) {

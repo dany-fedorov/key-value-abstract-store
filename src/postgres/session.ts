@@ -12,7 +12,9 @@ export interface PostgresPool {
 
 export class PostgresCommitError extends Error {
   constructor(readonly cause: unknown) {
-    super('PostgreSQL commit outcome is unknown. Read the store before retrying.');
+    super(
+      'PostgreSQL commit outcome is unknown. Read the store before retrying.',
+    );
     this.name = 'PostgresCommitError';
   }
 }

@@ -42,6 +42,9 @@ export function jsonContract(
       await expect(
         Promise.resolve().then(() => store.set([], {})),
       ).rejects.toBeInstanceOf(RootMutationError);
+      await expect(
+        Promise.resolve().then(() => store.set([], Infinity)),
+      ).rejects.toBeInstanceOf(RootMutationError);
     });
 
     test('distinguishes literal keys, null, invalid segments, leaves and absence', async () => {
@@ -58,6 +61,9 @@ export function jsonContract(
           Promise.resolve().then(() => store.get([invalid])),
         ).rejects.toBeInstanceOf(TreePathError);
       }
+      await expect(
+        Promise.resolve().then(() => store.get([0, -1])),
+      ).rejects.toMatchObject({ path: [0] });
       for await (const key of store.tree.keys(['missing']))
         throw new Error(String(key));
       await expect(

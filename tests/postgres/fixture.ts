@@ -17,7 +17,7 @@ export function postgresFixture() {
     if (roots.length) {
       await pool.query(
         'DELETE FROM kvas.roots WHERE root_id = ANY($1::text[])',
-        [roots],
+        [roots.map((id) => JSON.stringify(id))],
       );
       roots.length = 0;
     }
@@ -26,8 +26,7 @@ export function postgresFixture() {
 
   return {
     pool,
-    rootId() {
-      const id = randomUUID();
+    rootId(id: string = randomUUID()) {
       roots.push(id);
       return id;
     },

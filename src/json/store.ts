@@ -1,4 +1,5 @@
 import { asyncTree, syncTree } from '../tree/scope';
+import { RootMutationError } from '../tree/errors';
 import type {
   AsyncAllocatingDriver,
   AsyncAllocatingTree,
@@ -45,6 +46,7 @@ export function syncJsonView(driver: SyncJsonDriver): SyncJsonStore {
       },
       set(path, value) {
         const absolute = [...prefix, ...path];
+        if (!absolute.length) throw new RootMutationError();
         return driver.set(absolute, encodeJson(value));
       },
       delete(path) {
@@ -90,6 +92,7 @@ export function asyncJsonView(driver: AsyncJsonDriver): AsyncJsonStore {
       },
       async set(path, value) {
         const absolute = [...prefix, ...path];
+        if (!absolute.length) throw new RootMutationError();
         return driver.set(absolute, encodeJson(value));
       },
       async delete(path) {

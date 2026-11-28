@@ -74,7 +74,14 @@ export function asyncTree<K, L, B>(
     const read = {
       at: (path: Path<K>) => view(absolute(path)),
       inspect: async (path: Path<K>) => driver.inspect(absolute(path)),
-      keys: (path: Path<K>) => driver.keys(absolute(path)),
+      keys(path: Path<K>): AsyncIterable<K> {
+        const fullPath = absolute(path);
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield* driver.keys(fullPath);
+          },
+        };
+      },
     };
     if (!('set' in driver && 'delete' in driver)) return read;
 

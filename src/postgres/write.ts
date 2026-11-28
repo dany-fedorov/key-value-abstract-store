@@ -5,7 +5,6 @@ import {
   jsonParentKind,
   rejectBlockingScalar,
   validateJsonKey,
-  validateJsonPath,
 } from '../json/policy';
 import type { AsyncJsonDriver } from '../json/store';
 import type { JsonKey, JsonOptions } from '../json/types';
@@ -116,7 +115,6 @@ export function postgresWriter(
   return {
     async set(path, input) {
       if (!path.length) throw new RootMutationError();
-      validateJsonPath(path);
       const node = normalizeJsonNode(input);
       await write(async (client) => {
         const key = path[path.length - 1] as JsonKey;
@@ -138,7 +136,6 @@ export function postgresWriter(
       });
     },
     async push(path, input) {
-      validateJsonPath(path);
       const node = normalizeJsonNode(input);
       return write(async (client) => {
         const parent = await ensureBranch(client, path, 0);

@@ -64,7 +64,7 @@ test('contending sibling writes and pushes are serialized within a root', async 
       await blocker.query('BEGIN');
       await blocker.query(
         'SELECT root_id FROM kvas.roots WHERE root_id = $1 FOR UPDATE',
-        [id],
+        [JSON.stringify(id)],
       );
       const started = [signal(), signal()];
       arrivals.push(...started);
@@ -223,7 +223,7 @@ test('competing open calls converge on one complete initial document', async () 
       expect(await store.get([])).toEqual({ winner: [1, 2] });
     const { rows } = await pool.query(
       'SELECT count(*)::int AS roots FROM kvas.nodes WHERE root_id = $1 AND parent_id IS NULL',
-      [id],
+      [JSON.stringify(id)],
     );
     expect(rows[0]).toEqual({ roots: 1 });
   } finally {

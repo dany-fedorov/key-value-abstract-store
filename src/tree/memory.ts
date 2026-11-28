@@ -22,9 +22,7 @@ type BranchNode<K, L, B> = {
   children: Map<K, Node<K, L, B>>;
 };
 
-type Node<K, L, B> =
-  | { kind: 'leaf'; value: L }
-  | BranchNode<K, L, B>;
+type Node<K, L, B> = { kind: 'leaf'; value: L } | BranchNode<K, L, B>;
 
 export function createMemoryDriver<K, L, B>(
   policy: MemoryPolicy<K, L, B>,
@@ -72,10 +70,12 @@ export function createMemoryDriver<K, L, B>(
   let root = initial ? prepare(initial) : empty(policy.rootKind);
 
   function find(path: Path<K>): Node<K, L, B> | undefined {
-    policy.validatePath?.(path);
     let node: Node<K, L, B> | undefined = root;
     for (const [index, key] of path.entries()) {
-      if (node?.kind !== 'branch') return undefined;
+      if (node?.kind !== 'branch') {
+        policy.validatePath?.(path);
+        return undefined;
+      }
       policy.validateKey?.(node.branchKind, key, path.slice(0, index + 1));
       node = node.children.get(key);
     }
@@ -134,7 +134,6 @@ export function createMemoryDriver<K, L, B>(
     },
     set(path: Path<K>, input: Input<K, L, B>): void {
       if (!path.length) throw new RootMutationError();
-      policy.validatePath?.(path);
       replace(path, prepare(input));
     },
     delete(path: Path<K>): boolean {

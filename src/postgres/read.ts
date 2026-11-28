@@ -22,10 +22,12 @@ export async function lookup(
   rootId: string,
   path: Path<JsonKey>,
 ) {
-  validateJsonPath(path);
   let row: NodeRow | undefined = await rootNode(client, rootId);
   for (const [index, key] of path.entries()) {
-    if (!row || row.tag === 'leaf') return undefined;
+    if (!row || row.tag === 'leaf') {
+      validateJsonPath(path);
+      return undefined;
+    }
     validateJsonKey(branchKind(row), key, path.slice(0, index + 1));
     row = await childNode(client, rootId, row.id, key);
   }
@@ -106,7 +108,7 @@ export function postgresReader(
         let cursor = '0';
         while (true) {
           const { rows } = await client.query(
-            'SELECT id::text, segment FROM kvas.nodes WHERE root_id = $1 AND parent_id = $2 AND id > $3 ORDER BY id LIMIT $4',
+            'SELECT id::text, segment FROM kvas.nodes WHERE root_id = $1 AND parent_id = $2 AND id > $3 ORDER BY nodes.id LIMIT $4',
             [rootId, row.id, cursor, pageSize],
           );
           for (const child of rows) {

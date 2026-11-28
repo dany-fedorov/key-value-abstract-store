@@ -79,7 +79,7 @@ try {
 }
 ```
 
-Install `pg` in the application using PostgreSQL. The application owns the pool, its connection settings and teardown. Run schema installation before opening roots. It is idempotent on the current schema version. Each root ID identifies one persisted document. Use short, stable string IDs. The `initial` option seeds a new root only, and `onScalar` applies to each opened handle.
+Install `pg` in the application using PostgreSQL. The application owns the pool, its connection settings and teardown. Run schema installation before opening roots. It is idempotent on the current schema version. Each root ID identifies one persisted document and can use up to 1,024 bytes when JSON-encoded. The `initial` option seeds a new root only, and `onScalar` applies to each opened handle.
 
 Each write commits atomically within one root. Writes to that root wait on the same row lock. Other roots can write independently. Multi-query reads use one snapshot. Iterating keys keeps a checked-out connection until the iterator finishes or is closed. Use `for await` or call `return()` when stopping an iterator manually. If a connection fails during commit, a write can reject with `PostgresCommitError`. Check the stored state before retrying, especially after a push.
 
@@ -102,7 +102,7 @@ Use pnpm 7 with the checked-in lockfile. Point the PostgreSQL suite at a disposa
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm test --runInBand
+pnpm run test --runInBand
 KVAS_TEST_DATABASE_URL=postgresql://localhost/kvas_test pnpm run test:postgres --runInBand
 pnpm exec tsc --noEmit -p tsconfig.json
 pnpm run build

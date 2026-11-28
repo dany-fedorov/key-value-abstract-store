@@ -35,6 +35,46 @@ test('roots isolate identical paths from each other', async () => {
   expect(await right.inspect(['a'])).toEqual({ kind: 'leaf', value: 'right' });
 });
 
+test('root IDs retain distinct arbitrary JavaScript string values', async () => {
+  const prefix = rootId();
+  const first = await openPostgresReader(pool, rootId(prefix + '\uD800'), {
+    initial: { first: true },
+  });
+  const second = await openPostgresReader(pool, rootId(prefix + '\uFFFD'), {
+    initial: { second: true },
+  });
+  const third = await openPostgresReader(pool, rootId(prefix + '\0'), {
+    initial: { third: true },
+  });
+  expect(await first.readSubtree([])).toEqual(encodeJson({ first: true }));
+  expect(await second.readSubtree([])).toEqual(encodeJson({ second: true }));
+  expect(await third.readSubtree([])).toEqual(encodeJson({ third: true }));
+});
+
+test('paged keys use the same numeric order as the bigint cursor', async () => {
+  const id = rootId();
+  await openPostgresReader(pool, id);
+  const storedId = JSON.stringify(id);
+  const offset = BigInt('0x' + id.slice(0, 8));
+  const firstId = String(BigInt('900000000000000000') + offset);
+  const secondId = String(BigInt('1000000000000000000') + offset);
+  await pool.query(
+    `
+    INSERT INTO kvas.nodes (id, root_id, parent_id, segment, tag)
+    OVERRIDING SYSTEM VALUE
+    SELECT ids.id, node.root_id, node.id, ids.segment, 'object'
+    FROM kvas.nodes node
+    CROSS JOIN (VALUES ($2::bigint, '"first"'), ($3::bigint, '"second"')) ids(id, segment)
+    WHERE node.root_id = $1 AND node.parent_id IS NULL
+  `,
+    [storedId, firstId, secondId],
+  );
+  const reader = postgresReader(pool, storedId, 1);
+  const keys = [];
+  for await (const key of reader.keys([])) keys.push(key);
+  expect(keys).toEqual(['first', 'second']);
+});
+
 test('branch reads stay shallow and paged keys release their client on early return', async () => {
   const id = rootId();
   await openPostgresReader(pool, id, {
@@ -59,7 +99,7 @@ test('branch reads stay shallow and paged keys release their client on early ret
     },
   };
   try {
-    const reader = postgresReader(observed, id, 1);
+    const reader = postgresReader(observed, JSON.stringify(id), 1);
     expect(await reader.inspect(['group'])).toEqual({
       kind: 'branch',
       branchKind: { type: 'object' },
@@ -72,7 +112,8 @@ test('branch reads stay shallow and paged keys release their client on early ret
       alive: 1,
     });
     expect(
-      statements.filter((sql) => sql.includes('ORDER BY id LIMIT')).length,
+      statements.filter((sql) => sql.includes('ORDER BY nodes.id LIMIT'))
+        .length,
     ).toBeGreaterThan(2);
     expect(statements.every((sql) => !sql.includes('WITH RECURSIVE'))).toBe(
       true,
