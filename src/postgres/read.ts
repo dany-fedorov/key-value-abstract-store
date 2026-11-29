@@ -1,6 +1,6 @@
 import { validateJsonKey, validateJsonPath } from '../json/policy';
 import type { AsyncJsonDriver } from '../json/store';
-import type { JsonKey, JsonNode, JsonPrimitive } from '../json/types';
+import type { JsonKey, JsonNode } from '../json/types';
 import { StoreFormatError, TreePathError } from '../tree/errors';
 import { branch, leaf } from '../tree/types';
 import type { Path } from '../tree/types';
@@ -10,6 +10,7 @@ import {
   NODE_COLUMNS,
   rootNode,
   segmentKey,
+  storedScalar,
 } from './nodes';
 import type { NodeRow } from './nodes';
 import { READ_SNAPSHOT, transaction } from './session';
@@ -34,18 +35,12 @@ export async function lookup(
   return row;
 }
 
-function value(row: NodeRow): JsonPrimitive {
-  if (row.payload === null)
-    throw new StoreFormatError('KVAS leaf has no payload');
-  return JSON.parse(row.payload) as JsonPrimitive;
-}
-
 async function subtree(
   client: PostgresClient,
   rootId: string,
   root: NodeRow,
 ): Promise<JsonNode> {
-  if (root.tag === 'leaf') return leaf(value(root));
+  if (root.tag === 'leaf') return leaf(storedScalar(root.payload));
   const result = await client.query(
     `
     WITH RECURSIVE subtree AS (
@@ -67,11 +62,12 @@ async function subtree(
     else children.set(row.parent_id, [row]);
   }
   function build(row: NodeRow): JsonNode {
-    if (row.tag === 'leaf') return leaf(value(row));
+    if (row.tag === 'leaf') return leaf(storedScalar(row.payload));
+    const kind = branchKind(row);
     const entries = (children.get(row.id) ?? []).map(
-      (child) => [segmentKey(child.segment), build(child)] as const,
+      (child) => [segmentKey(child.segment, kind), build(child)] as const,
     );
-    return branch(branchKind(row), entries);
+    return branch(kind, entries);
   }
   return build(root);
 }
@@ -87,7 +83,7 @@ export function postgresReader(
         const row = await lookup(client, rootId, path);
         if (!row) return { kind: 'missing' };
         return row.tag === 'leaf'
-          ? leaf(value(row))
+          ? leaf(storedScalar(row.payload))
           : { kind: 'branch', branchKind: branchKind(row) };
       });
     },
@@ -110,6 +106,7 @@ export function postgresReader(
             'Cannot enumerate a leaf',
             'not-a-branch',
           );
+        const kind = branchKind(row);
         let cursor = '0';
         while (true) {
           const { rows } = await client.query(
@@ -118,7 +115,7 @@ export function postgresReader(
           );
           for (const child of rows) {
             cursor = child['id'] as string;
-            yield segmentKey(child['segment'] as string);
+            yield segmentKey(child['segment'] as string, kind);
           }
           if (rows.length < pageSize) return;
         }

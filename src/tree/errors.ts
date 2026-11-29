@@ -27,7 +27,7 @@ export type TreePathErrorReason =
 export class TreePathError<K = unknown> extends KvasError {
   /** Root-relative prefix at which the operation failed. */
   readonly failingPath: Path<K>;
-  /** Root-relative failing prefix. */
+  /** @deprecated Use failingPath for the root-relative failing prefix. */
   readonly path: Path<K>;
 
   constructor(
@@ -41,6 +41,7 @@ export class TreePathError<K = unknown> extends KvasError {
   }
 }
 
+/** @deprecated Catch RootReplacementError to identify an absolute-root replacement. */
 export class RootMutationError extends KvasError {
   constructor() {
     super('Cannot replace the tree root');
@@ -69,7 +70,7 @@ export class InvalidNodeError<K = unknown> extends KvasError {
 }
 
 /** Stored data has an invalid or unsupported format. */
-export class StoreFormatError extends InvalidNodeError {
+export class StoreFormatError extends KvasError {
   constructor(message: string, readonly cause?: unknown) {
     super(message);
     this.name = 'StoreFormatError';

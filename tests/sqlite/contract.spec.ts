@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   asAsyncJsonStore,
+  CommitOutcomeUnknownError,
   openOrCreateSqliteJsonStore,
   openSqliteJson,
 } from '../../src';
@@ -96,4 +97,24 @@ test('an ignored update does not report an allocated key and corrupt rows fail a
     "DROP TRIGGER ignore_snapshot; UPDATE kvas_json_roots SET snapshot = 'broken'",
   );
   expect(() => openSqliteJson(db, 'root')).toThrow(/snapshot/i);
+});
+
+test('an uncertain SQLite commit uses the portable error and does not replay the write', () => {
+  const db = connect();
+  let failAfterCommit = false;
+  const wrapper: SqliteDatabase = {
+    prepare: (sql) => db.prepare(sql),
+    exec(sql) {
+      db.exec(sql);
+      if (sql === 'COMMIT' && failAfterCommit) throw new Error('response lost');
+    },
+  };
+  const store = openOrCreateSqliteJsonStore(wrapper, {
+    documentId: 'settings',
+  });
+  failAfterCommit = true;
+  expect(() => store.insertChildWithGeneratedKey(['items'], 1)).toThrow(
+    CommitOutcomeUnknownError,
+  );
+  expect(store.readSnapshot(['items'])).toEqual([1]);
 });

@@ -79,9 +79,9 @@ if (logo.kind === 'leaf') console.log(logo.value.byteLength);
 
 Paths are arrays of literal segments. Strings address object properties, so `'0'` and `'a.b'` are literal keys. Numbers address array indexes from 0 through 4294967294. A segment that does not match an existing container raises `TreePathError`. A write through an existing scalar, or an insertion into one, rejects by default. Set `whenScalarBlocksWrite: 'replace'` to allow the write to replace the blocking scalar. Setting a value directly at an existing scalar's path replaces it in either mode. Convert a numeric identifier with `String(userId)` when it represents an object property.
 
-An empty path addresses the current view. At the absolute root, `set([])` raises `RootReplacementError`, `delete([])` returns false, and `readSnapshot()` reads the document, and `insertChildWithGeneratedKey([], value)` inserts into it. A scoped root can be replaced or deleted.
+An empty path addresses the current view. At the absolute root, `set([])` raises `RootReplacementError` and `delete([])` returns false. `readSnapshot()` reads the document, and `insertChildWithGeneratedKey([], value)` inserts into it. A scoped root can be replaced or deleted.
 
-Deleting an array index leaves a hole without shifting subsequent indexes or reducing the array length. Array pushes return the previous length. Object pushes return a decimal string one greater than the largest present canonical decimal key, starting at `'0'` if there are none. Object keys such as `'01'` do not affect allocation. A later insertion can reuse the highest object key after its deletion. JSON serialization turns array holes into `null`.
+Deleting an array index leaves a hole without shifting subsequent indexes or reducing the array length. Generated-key insertion into an array returns the previous length. Insertion into an object returns a decimal string one greater than the largest present canonical decimal key, starting at `'0'` if there are none. Object keys such as `'01'` do not affect allocation. A later insertion can reuse the highest object key after its deletion. JSON serialization turns array holes into `null`.
 
 Use `seedIfMissing` to set the initial object or array. Existing documents ignore the seed. An unseeded document starts as `{}`. Values must be plain objects, arrays, strings, finite numbers, booleans, or `null`. KVAS accepts sparse arrays and rejects cycles, explicit `undefined`, and other values with `InvalidNodeError`. Inputs can be readonly. Results are detached and mutable. An individual write is atomic within its document. A sequence such as reading a counter and then setting a new value can race with another writer.
 
@@ -97,7 +97,11 @@ A missing node has no child keys. Enumerating a leaf raises `TreePathError`, wit
 | PostgreSQL | `await openOrCreatePostgresJsonStore(pool, { documentId, ...options })` | Shared databases and large trees where shallow reads should avoid loading the whole document |
 | DynamoDB | `await openOrCreateDynamoDbJsonStore(client, { tableName, documentId, ...options })` | Small documents in AWS applications using DynamoDB |
 
-Filesystem, SQLite, and DynamoDB load the encoded document for each operation, including key listing. Their encoding preserves holes and array length separately from present values. PostgreSQL stores individual nodes. Its shallow reads visit only the requested node or its immediate keys, and a subtree read loads the selected subtree.
+Filesystem, SQLite, and DynamoDB load the encoded document for each operation, including key listing. Their encoding preserves holes and array length separately from present values. PostgreSQL stores individual nodes and walks one ancestor lookup per path segment. Inspection reads the selected node, key iteration pages through its immediate keys, and a subtree read loads its descendants.
+
+Use the memory stores and generic trees in browser bundles. The file and DynamoDB adapters in this package use Node.js APIs, and the SQLite and PostgreSQL adapters require a compatible database connection.
+
+SQLite, PostgreSQL, and DynamoDB store the JSON-encoded form of each document ID in their own storage, including the quotes around a string.
 
 #### Filesystem
 
@@ -177,6 +181,20 @@ KVAS uses strongly consistent reads and conditional writes. For retries after an
 
 For a global table with multi-Region eventual consistency, access each root from one Region. Competing writes in different Regions can both succeed locally before replication resolves the conflict. [DynamoDB global table consistency](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/V2globaltables_HowItWorks.html)
 
+### Errors
+
+| Error | Meaning |
+| --- | --- |
+| `TreePathError` | A path or target cannot support the operation. See `reason` and the absolute `failingPath`. |
+| `InvalidNodeError` | The supplied value cannot be stored. `inputPath` identifies the failing part when available. |
+| `RootReplacementError` | The operation tried to replace the absolute root. |
+| `StoreFormatError` | The stored data or version cannot be read. |
+| `DocumentMissingError` | The document was removed after it was opened. |
+| `DocumentTooLargeError` | The encoded document exceeds the backend's limit. |
+| `FileLockTimeoutError` | The caller could not acquire the file lock before the timeout. |
+| `DynamoWriteConflictError` | Every conditional write attempt conflicted. |
+| `CommitOutcomeUnknownError` | A write may have committed. Re-read and reconcile before retrying. |
+
 ### Generic trees and custom drivers
 
 | Operation | Result |
@@ -184,11 +202,11 @@ For a global table with multi-Region eventual consistency, access each root from
 | `inspectNode(path?)` | `{ kind: 'missing' }`, `{ kind: 'leaf', value }`, or `{ kind: 'branch', branchKind }`. |
 | `childKeys(path?)` | An iterable of immediate keys. A missing node yields no keys, and a leaf raises `TreePathError`. Key order is unspecified. |
 | `viewAt(path)` | A view with the same read, write, and allocation capabilities as the parent. |
-| `set(path, input)` | Replaces a node on a writable tree. Use `leaf(value)` for opaque data or `branch(kind, entries)` for a subtree. |
+| `set(path, input)` | Replaces a node on a writable tree. Use `leaf(value)` for opaque data or `branch(metadata, entries)` for a subtree. |
 | `delete(path)` | Removes a node and its descendants on a writable tree, returning a boolean. |
 | `insertChildWithGeneratedKey(parentPath, input)` | Returns the allocated key on trees whose drivers support allocation. |
 
-`createMemoryTree` and `createAsyncMemoryTree` accept a `rootBranchMetadata` and a `metadataForImplicitBranch({ parentPath, childKey })` function that selects branch metadata for missing parents. Generic memory trees retain opaque leaf values by reference, including `undefined` or binary data. The callback receives the absolute path of the implicit branch and its immediate child key. Generic memory writes reject a blocking leaf by default. Pass `whenLeafBlocksWrite: 'replace'` to allow replacing the leaf with a branch. Include key and leaf types in the factory call or the receiving variable when the metadata callback alone cannot infer them.
+`createMemoryTree` and `createAsyncMemoryTree` accept a `rootBranchMetadata` and a `metadataForImplicitBranch({ branchPath, childKey })` function that selects branch metadata for missing parents. Generic memory trees retain opaque leaf values by reference, including `undefined` or binary data. The callback receives the absolute path of the implicit branch and its immediate child key. Generic memory writes reject a blocking leaf by default. Pass `whenLeafBlocksWrite: 'replace'` to allow replacing the leaf with a branch. Include key and leaf types in the factory call or the receiving variable when the metadata callback alone cannot infer them.
 
 A generic tree can store a subtree with `branch(metadata, entries)`. Reads are shallow, so use a traversal to read the descendants you need. The built-in JSON drivers provide the separate snapshot API.
 

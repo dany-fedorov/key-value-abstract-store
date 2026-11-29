@@ -1,3 +1,7 @@
+import {
+  DynamoWriteConflictError,
+  DynamoCommitError,
+} from '../json/backend-errors';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import {
@@ -9,9 +13,7 @@ import type { SnapshotChange } from '../json/snapshot';
 import type { AsyncJsonStoreView } from '../json/store';
 import { toJsonOptions } from '../json/types';
 import type { JsonOptions, JsonStoreOptions } from '../json/types';
-import { KvasError } from '../core/kvas-errors';
 import {
-  CommitOutcomeUnknownError,
   DocumentMissingError,
   DocumentTooLargeError,
   StoreFormatError,
@@ -34,27 +36,18 @@ export interface DynamoJsonClient {
   }): Promise<unknown>;
 }
 
+/** @deprecated Use DynamoDbJsonStoreOptions with openOrCreateDynamoDbJsonStore. */
 export interface DynamoJsonOptions extends JsonOptions {
   /** Maximum conditional-write attempts per operation, including the first. */
   maxWriteAttempts?: number | undefined;
 }
 
-export class DynamoWriteConflictError extends KvasError {
-  constructor() {
-    super('KVAS DynamoDB write exceeded its conflict retry limit');
-    this.name = 'DynamoWriteConflictError';
-  }
-}
+export {
+  DynamoWriteConflictError,
+  DynamoCommitError,
+} from '../json/backend-errors';
 
-export class DynamoCommitError extends CommitOutcomeUnknownError {
-  constructor(cause: unknown) {
-    super(
-      cause,
-      'DynamoDB commit outcome is unknown. Read the store before retrying.',
-    );
-    this.name = 'DynamoCommitError';
-  }
-}
+class LegacyDocumentLimitError extends RangeError {}
 
 interface ServiceError {
   name?: string;
@@ -69,7 +62,11 @@ function isConflict(error: unknown): boolean {
 }
 
 function isUnknownWriteOutcome(error: unknown): boolean {
-  if (error instanceof DocumentTooLargeError) return false;
+  if (
+    error instanceof DocumentTooLargeError ||
+    error instanceof LegacyDocumentLimitError
+  )
+    return false;
   const metadata = (error as ServiceError | undefined)?.$metadata;
   return (
     (metadata?.attempts ?? 1) > 1 ||
@@ -85,11 +82,22 @@ function textAttribute(attribute: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+/** @deprecated Use openOrCreateDynamoDbJsonStore. This factory replaces blocking scalars by default. */
 export async function openDynamoJson(
   client: DynamoJsonClient,
   tableName: string,
   rootId: string,
   options?: DynamoJsonOptions,
+): Promise<AsyncJsonStoreView> {
+  return openDynamoDocument(client, tableName, rootId, options, false);
+}
+
+async function openDynamoDocument(
+  client: DynamoJsonClient,
+  tableName: string,
+  rootId: string,
+  options: DynamoJsonOptions | undefined,
+  typedLimitError: boolean,
 ): Promise<AsyncJsonStoreView> {
   const key = JSON.stringify(rootId);
   if (Buffer.byteLength(key) > 2048)
@@ -133,11 +141,11 @@ export async function openDynamoJson(
         sum + Buffer.byteLength(name) + Buffer.byteLength(value.S),
       0,
     );
-    if (itemBytes > 400 * 1024)
-      throw new DocumentTooLargeError(
-        'DynamoDB JSON store item exceeds 400 KiB',
-        400 * 1024,
-      );
+    if (itemBytes > 400 * 1024) {
+      const message = 'DynamoDB JSON store item exceeds 400 KiB';
+      if (typedLimitError) throw new DocumentTooLargeError(message, 400 * 1024);
+      throw new LegacyDocumentLimitError(message);
+    }
     if (expected === undefined) {
       await client.putItem({
         TableName: tableName,
@@ -207,7 +215,7 @@ export interface DynamoDbJsonStoreOptions extends JsonStoreOptions {
   maxWriteAttempts?: number | undefined;
 }
 
-/** Opens or creates a document. Use a client with getItem and putItem and disable its transport retries. */
+/** Opens or creates a document using the caller-owned client. Disable client transport retries. */
 export async function openOrCreateDynamoDbJsonStore(
   client: DynamoJsonClient,
   options: DynamoDbJsonStoreOptions,
@@ -215,10 +223,11 @@ export async function openOrCreateDynamoDbJsonStore(
   const settings = Object.assign(toJsonOptions(options), {
     maxWriteAttempts: options.maxWriteAttempts,
   });
-  return openDynamoJson(
+  return openDynamoDocument(
     client,
     options.tableName,
     options.documentId,
     settings,
+    true,
   );
 }

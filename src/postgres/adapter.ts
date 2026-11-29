@@ -20,6 +20,7 @@ function encodeRootId(rootId: string): string {
   return encoded;
 }
 
+/** @deprecated Use openOrCreatePostgresJsonStore. This factory replaces blocking scalars by default. */
 export async function openPostgresJson(
   pool: PostgresPool,
   rootId: string,

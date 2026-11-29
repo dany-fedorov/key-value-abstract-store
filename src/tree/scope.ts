@@ -1,13 +1,13 @@
 import type {
-  AsyncAllocatingDriver,
-  AsyncReadDriver,
-  AsyncWriteDriver,
+  AsyncTreeDriverWithGeneratedKeys,
+  AsyncReadableTreeDriver,
+  AsyncWritableTreeDriver,
   AsyncReadableTree,
   AsyncWritableTree,
   AsyncTreeWithGeneratedKeys,
-  SyncAllocatingDriver,
-  SyncReadDriver,
-  SyncWriteDriver,
+  SyncTreeDriverWithGeneratedKeys,
+  SyncReadableTreeDriver,
+  SyncWritableTreeDriver,
   SyncReadableTree,
   SyncWritableTree,
   SyncTreeWithGeneratedKeys,
@@ -54,16 +54,16 @@ function driverCapabilities(driver: {
 
 /** Wraps an absolute-path synchronous driver in live, relative tree views. */
 export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
-  driver: SyncAllocatingDriver<Key, LeafValue, BranchMetadata>,
+  driver: SyncTreeDriverWithGeneratedKeys<Key, LeafValue, BranchMetadata>,
 ): SyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>;
 export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
-  driver: SyncWriteDriver<Key, LeafValue, BranchMetadata>,
+  driver: SyncWritableTreeDriver<Key, LeafValue, BranchMetadata>,
 ): SyncWritableTree<Key, LeafValue, BranchMetadata>;
 export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
-  driver: SyncReadDriver<Key, LeafValue, BranchMetadata>,
+  driver: SyncReadableTreeDriver<Key, LeafValue, BranchMetadata>,
 ): SyncReadableTree<Key, LeafValue, BranchMetadata>;
 export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
-  driver: SyncReadDriver<Key, LeafValue, BranchMetadata>,
+  driver: SyncReadableTreeDriver<Key, LeafValue, BranchMetadata>,
 ): SyncReadableTree<Key, LeafValue, BranchMetadata> {
   const capabilities = driverCapabilities(driver);
   function view(
@@ -88,7 +88,11 @@ export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
     };
     if (!capabilities.writable) return read;
 
-    const writer = driver as SyncWriteDriver<Key, LeafValue, BranchMetadata>;
+    const writer = driver as SyncWritableTreeDriver<
+      Key,
+      LeafValue,
+      BranchMetadata
+    >;
     const write = {
       ...read,
       set: (
@@ -99,7 +103,7 @@ export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
     };
     if (!capabilities.generatedKeys) return write;
 
-    const allocator = driver as SyncAllocatingDriver<
+    const allocator = driver as SyncTreeDriverWithGeneratedKeys<
       Key,
       LeafValue,
       BranchMetadata
@@ -119,21 +123,21 @@ export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
   return view([]);
 }
 
-/** Wraps a driver in live tree views. */
+/** @deprecated Use createSyncTreeFromDriver. */
 export const syncTree = createSyncTreeFromDriver;
 
 /** Wraps an absolute-path asynchronous driver in live, relative tree views. */
 export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
-  driver: AsyncAllocatingDriver<Key, LeafValue, BranchMetadata>,
+  driver: AsyncTreeDriverWithGeneratedKeys<Key, LeafValue, BranchMetadata>,
 ): AsyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>;
 export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
-  driver: AsyncWriteDriver<Key, LeafValue, BranchMetadata>,
+  driver: AsyncWritableTreeDriver<Key, LeafValue, BranchMetadata>,
 ): AsyncWritableTree<Key, LeafValue, BranchMetadata>;
 export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
-  driver: AsyncReadDriver<Key, LeafValue, BranchMetadata>,
+  driver: AsyncReadableTreeDriver<Key, LeafValue, BranchMetadata>,
 ): AsyncReadableTree<Key, LeafValue, BranchMetadata>;
 export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
-  driver: AsyncReadDriver<Key, LeafValue, BranchMetadata>,
+  driver: AsyncReadableTreeDriver<Key, LeafValue, BranchMetadata>,
 ): AsyncReadableTree<Key, LeafValue, BranchMetadata> {
   const capabilities = driverCapabilities(driver);
   function view(
@@ -165,7 +169,11 @@ export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
     };
     if (!capabilities.writable) return read;
 
-    const writer = driver as AsyncWriteDriver<Key, LeafValue, BranchMetadata>;
+    const writer = driver as AsyncWritableTreeDriver<
+      Key,
+      LeafValue,
+      BranchMetadata
+    >;
     const write = {
       ...read,
       set: async (
@@ -176,7 +184,7 @@ export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
     };
     if (!capabilities.generatedKeys) return write;
 
-    const allocator = driver as AsyncAllocatingDriver<
+    const allocator = driver as AsyncTreeDriverWithGeneratedKeys<
       Key,
       LeafValue,
       BranchMetadata
@@ -196,5 +204,5 @@ export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
   return view([]);
 }
 
-/** Wraps a driver in live tree views. */
+/** @deprecated Use createAsyncTreeFromDriver. */
 export const asyncTree = createAsyncTreeFromDriver;

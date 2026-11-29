@@ -103,19 +103,18 @@ export { PostgresCommitError } from './postgres/session';
 export type { PostgresClient, PostgresPool } from './postgres/session';
 export { openOrCreateSqliteJsonStore, openSqliteJson } from './sqlite/adapter';
 export type { SqliteDatabase, SqliteJsonStoreOptions } from './sqlite/adapter';
-export {
-  FileCommitError,
-  FileLockTimeoutError,
-  openOrCreateFileJsonStore,
-  openFileJson,
-} from './file/adapter';
+export { openOrCreateFileJsonStore, openFileJson } from './file/adapter';
 export type { FileJsonOptions, FileJsonStoreOptions } from './file/adapter';
 export {
   openDynamoJson,
   openOrCreateDynamoDbJsonStore,
+} from './dynamo/adapter';
+export {
+  FileCommitError,
+  FileLockTimeoutError,
   DynamoCommitError,
   DynamoWriteConflictError,
-} from './dynamo/adapter';
+} from './json/backend-errors';
 export type {
   DynamoJsonClient,
   DynamoJsonOptions,

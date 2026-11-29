@@ -1,4 +1,5 @@
 import { encodeJson } from '../../src/json/codec';
+import { openOrCreatePostgresJsonStore, StoreFormatError } from '../../src';
 import { openPostgresReader } from '../../src/postgres/adapter';
 import { postgresReader } from '../../src/postgres/read';
 import { Pool } from 'pg';
@@ -33,6 +34,30 @@ test('roots isolate identical paths from each other', async () => {
   });
   expect(await left.inspect(['a'])).toEqual({ kind: 'leaf', value: 'left' });
   expect(await right.inspect(['a'])).toEqual({ kind: 'leaf', value: 'right' });
+});
+
+test('reports malformed persisted payloads and child keys as store format errors', async () => {
+  const id = rootId();
+  const store = await openOrCreatePostgresJsonStore(pool, {
+    documentId: id,
+    seedIfMissing: { items: [1] },
+  });
+  const key = JSON.stringify(id);
+  await pool.query(
+    "UPDATE kvas.nodes SET payload = '{}' WHERE root_id = $1 AND tag = 'leaf'",
+    [key],
+  );
+  await expect(store.inspectNode(['items', 0])).rejects.toBeInstanceOf(
+    StoreFormatError,
+  );
+  await pool.query(
+    "UPDATE kvas.nodes SET segment = 'null' WHERE root_id = $1 AND tag = 'leaf'",
+    [key],
+  );
+  const keys = store.childKeys(['items']);
+  await expect(keys[Symbol.asyncIterator]().next()).rejects.toBeInstanceOf(
+    StoreFormatError,
+  );
 });
 
 test('root IDs retain distinct arbitrary JavaScript string values', async () => {

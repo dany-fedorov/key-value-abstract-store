@@ -5,8 +5,8 @@ test('the named memory factory guards blocking leaves and describes implicit bra
   const metadataPaths: Array<readonly string[]> = [];
   const tree: SyncWritableTree<string, string, 'folder'> = createMemoryTree({
     rootBranchMetadata: 'folder',
-    metadataForImplicitBranch({ parentPath, childKey }) {
-      metadataPaths.push([...parentPath, childKey]);
+    metadataForImplicitBranch({ branchPath, childKey }) {
+      metadataPaths.push([...branchPath, childKey]);
       return 'folder';
     },
   });

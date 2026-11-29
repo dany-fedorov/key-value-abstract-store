@@ -50,6 +50,25 @@ test('busy locks and malformed snapshots leave the file intact', async () => {
   expect(await readFile(damaged, 'utf8')).toBe('broken snapshot');
 });
 
+test('lock cleanup after a missing delete does not report an uncertain write', async () => {
+  const store = await openFileJson(join(directory, 'state.json'));
+  const fs = require('node:fs/promises') as typeof import('node:fs/promises');
+  const original = fs.rmdir;
+  const failure = new Error('lock release failed');
+  const failing = jest
+    .spyOn(fs, 'rmdir')
+    .mockImplementation(async (...args) => {
+      await original(...args);
+      throw failure;
+    });
+  try {
+    await expect(store.delete(['absent'])).rejects.toBe(failure);
+    expect(await store.get([])).toEqual({});
+  } finally {
+    failing.mockRestore();
+  }
+});
+
 const testDirectorySync = process.platform === 'win32' ? test.skip : test;
 testDirectorySync(
   'a failure after rename surfaces an uncertain commit with the new snapshot visible',

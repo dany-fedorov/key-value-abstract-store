@@ -22,8 +22,10 @@ export type JsonArray = JsonValue[];
 export type JsonBranchMetadata =
   | { readonly type: 'object' }
   | { readonly type: 'array'; readonly length: number };
+/** @deprecated Use JsonBranchMetadata. */
 export type JsonBranch = JsonBranchMetadata;
 export type JsonNode = Input<JsonKey, JsonPrimitive, JsonBranch>;
+/** @deprecated Use JsonStoreOptions with the named factories. */
 export interface JsonOptions {
   initial?: JsonContainerInput | undefined;
   onScalar?: 'replace' | 'error' | undefined;
@@ -31,6 +33,10 @@ export interface JsonOptions {
 
 /** Options for the explicitly named JSON store factories. */
 export interface JsonStoreOptions {
+  /** Reserved for the original factories. Use seedIfMissing on the named factories. */
+  initial?: never;
+  /** Reserved for the original factories. Use whenScalarBlocksWrite on the named factories. */
+  onScalar?: never;
   /** Initial document used only if the factory creates a missing document. Defaults to an empty object. */
   seedIfMissing?: JsonContainerInput | undefined;
   /** How a write handles a scalar that blocks its path. Defaults to rejection. */
@@ -38,6 +44,11 @@ export interface JsonStoreOptions {
 }
 
 export function toJsonOptions(options?: JsonStoreOptions): JsonOptions {
+  if (options && ('initial' in options || 'onScalar' in options)) {
+    throw new TypeError(
+      'Use seedIfMissing and whenScalarBlocksWrite with the named JSON store factories',
+    );
+  }
   const behavior = options?.whenScalarBlocksWrite;
   if (
     behavior !== undefined &&

@@ -1,4 +1,7 @@
-import { DocumentMissingError } from '../tree/errors';
+import {
+  CommitOutcomeUnknownError,
+  DocumentMissingError,
+} from '../tree/errors';
 import { KvasError } from '../core/kvas-errors';
 import { loadSnapshot, seedSnapshot, syncSnapshotJson } from '../json/snapshot';
 import type { SnapshotChange } from '../json/snapshot';
@@ -17,23 +20,33 @@ export interface SqliteDatabase {
 
 function writeTransaction<T>(db: SqliteDatabase, operation: () => T): T {
   db.exec('BEGIN IMMEDIATE');
+  let attemptingCommit = false;
   try {
     const result = operation();
+    attemptingCommit = true;
     db.exec('COMMIT');
     return result;
   } catch (error) {
     try {
       db.exec('ROLLBACK');
     } catch (rollbackError) {
-      throw new AggregateError(
+      const failure = new AggregateError(
         [error, rollbackError],
         'SQLite rollback failed',
       );
+      if (attemptingCommit) {
+        throw new CommitOutcomeUnknownError(
+          failure,
+          'SQLite commit outcome is unknown. Read the store before retrying.',
+        );
+      }
+      throw failure;
     }
     throw error;
   }
 }
 
+/** @deprecated Use openOrCreateSqliteJsonStore. This factory replaces blocking scalars by default. */
 export function openSqliteJson(
   db: SqliteDatabase,
   rootId: string,

@@ -7,10 +7,12 @@ import type {
   SyncAllocatingDriver,
   SyncAllocatingTree,
   SyncTreeWithGeneratedKeys,
+  NodeInspection,
 } from '../tree/types';
 import { decodeJson, encodeJson } from './codec';
 import type {
   JsonBranch,
+  JsonBranchMetadata,
   JsonKey,
   JsonInput,
   JsonPath,
@@ -19,15 +21,20 @@ import type {
   JsonValue,
 } from './types';
 
-/** Synchronous JSON operations. Individual writes are atomic. A sequence of calls can race. */
+/** Synchronous JSON operations. Individual writes are atomic, and a sequence of calls can race.
+ * @deprecated Use SyncJsonStoreView for the named API.
+ */
 export interface SyncJsonStore {
   readonly tree: SyncAllocatingTree<JsonKey, JsonPrimitive, JsonBranch>;
+  /** @deprecated Use viewAt. */
   at(path: JsonPath): SyncJsonStore;
+  /** @deprecated Use readSnapshot. */
   get(path: JsonPath): JsonValue | undefined;
   /** Copies and stores value, creating missing parents. Throws at the absolute root. */
   set(path: JsonPath, value: JsonInput): void;
   /** Removes a subtree. An array index leaves a hole. The absolute root returns false. */
   delete(path: JsonPath): boolean;
+  /** @deprecated Use insertChildWithGeneratedKey. */
   push(path: JsonPath, value: JsonInput): JsonKey;
 }
 
@@ -38,13 +45,22 @@ export interface SyncJsonStoreView extends SyncJsonStore {
   readonly viewPath: JsonPath;
   /** Creates a live nested view without checking existence or performing I/O. */
   viewAt(path: JsonPath): SyncJsonStoreView;
+  /** @deprecated Use viewAt. */
   at(path: JsonPath): SyncJsonStoreView;
-  /** Reads a detached subtree. Absence yields undefined and stored null stays null. */
+  /** Reads a detached subtree. Absence yields undefined and stored null stays null.
+   * @throws TreePathError for a segment incompatible with its container.
+   */
   readSnapshot(path?: JsonPath): JsonValue | undefined;
-  /** Inspects a node without materializing its descendants in the result. Backend costs vary. */
-  inspectNode(path?: JsonPath): ReturnType<SyncJsonStore['tree']['inspect']>;
-  /** Iterates immediate present keys in unspecified order. Close or exhaust remote iterators. */
-  childKeys(path?: JsonPath): ReturnType<SyncJsonStore['tree']['keys']>;
+  /** Inspects a node without materializing its descendants in the result. Backend costs vary.
+   * @throws TreePathError for a segment incompatible with its container.
+   */
+  inspectNode(
+    path?: JsonPath,
+  ): NodeInspection<JsonPrimitive, JsonBranchMetadata>;
+  /** Iterates immediate present keys in unspecified order. Close or exhaust remote iterators.
+   * @throws TreePathError when the selected node is a leaf or a segment is incompatible.
+   */
+  childKeys(path?: JsonPath): Iterable<JsonKey>;
   /** Inserts one child and returns its key. Missing JSON containers become arrays. */
   insertChildWithGeneratedKey(parentPath: JsonPath, value: JsonInput): JsonKey;
 }
@@ -98,15 +114,20 @@ export function syncJsonView(driver: SyncJsonDriver): SyncJsonStoreView {
   return view(syncTree(driver), []);
 }
 
-/** Promise-based JSON operations. Individual writes are atomic. A sequence of calls can race. */
+/** Promise-based JSON operations. Individual writes are atomic, and a sequence of calls can race.
+ * @deprecated Use AsyncJsonStoreView for the named API.
+ */
 export interface AsyncJsonStore {
   readonly tree: AsyncAllocatingTree<JsonKey, JsonPrimitive, JsonBranch>;
+  /** @deprecated Use viewAt. */
   at(path: JsonPath): AsyncJsonStore;
+  /** @deprecated Use readSnapshot. */
   get(path: JsonPath): Promise<JsonValue | undefined>;
   /** Copies and stores value, creating missing parents. Rejects at the absolute root. */
   set(path: JsonPath, value: JsonInput): Promise<void>;
   /** Removes a subtree. An array index leaves a hole. The absolute root returns false. */
   delete(path: JsonPath): Promise<boolean>;
+  /** @deprecated Use insertChildWithGeneratedKey. */
   push(path: JsonPath, value: JsonInput): Promise<JsonKey>;
 }
 
@@ -117,13 +138,22 @@ export interface AsyncJsonStoreView extends AsyncJsonStore {
   readonly viewPath: JsonPath;
   /** Creates a live nested view without checking existence or performing I/O. */
   viewAt(path: JsonPath): AsyncJsonStoreView;
+  /** @deprecated Use viewAt. */
   at(path: JsonPath): AsyncJsonStoreView;
-  /** Reads a detached subtree. Absence yields undefined and stored null stays null. */
+  /** Reads a detached subtree. Absence yields undefined and stored null stays null.
+   * @throws TreePathError for a segment incompatible with its container.
+   */
   readSnapshot(path?: JsonPath): Promise<JsonValue | undefined>;
-  /** Inspects a node without materializing its descendants in the result. Backend costs vary. */
-  inspectNode(path?: JsonPath): ReturnType<AsyncJsonStore['tree']['inspect']>;
-  /** Iterates immediate present keys in unspecified order. Close or exhaust remote iterators. */
-  childKeys(path?: JsonPath): ReturnType<AsyncJsonStore['tree']['keys']>;
+  /** Inspects a node without materializing its descendants in the result. Backend costs vary.
+   * @throws TreePathError for a segment incompatible with its container.
+   */
+  inspectNode(
+    path?: JsonPath,
+  ): Promise<NodeInspection<JsonPrimitive, JsonBranchMetadata>>;
+  /** Iterates immediate present keys in unspecified order. Close or exhaust remote iterators.
+   * @throws TreePathError when the selected node is a leaf or a segment is incompatible.
+   */
+  childKeys(path?: JsonPath): AsyncIterable<JsonKey>;
   /** Inserts one child and returns its key. Missing JSON containers become arrays. */
   insertChildWithGeneratedKey(
     parentPath: JsonPath,
@@ -214,8 +244,8 @@ export function asAsyncJsonStore(store: SyncJsonStoreView): AsyncJsonStoreView {
     async inspectNode(path) {
       return store.inspectNode(path);
     },
-    async *childKeys(path) {
-      yield* store.childKeys(path);
+    childKeys(path) {
+      return tree.childKeys(path);
     },
     async set(path, value) {
       store.set(path, value);

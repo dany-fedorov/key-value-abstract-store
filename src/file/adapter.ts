@@ -1,4 +1,4 @@
-import { KvasError } from '../core/kvas-errors';
+import { FileCommitError, FileLockTimeoutError } from '../json/backend-errors';
 import { randomUUID } from 'node:crypto';
 import {
   lstat,
@@ -22,33 +22,14 @@ import type { SnapshotChange } from '../json/snapshot';
 import type { AsyncJsonStoreView } from '../json/store';
 import { toJsonOptions } from '../json/types';
 import type { JsonOptions, JsonStoreOptions } from '../json/types';
-import {
-  CommitOutcomeUnknownError,
-  DocumentMissingError,
-  StoreFormatError,
-} from '../tree/errors';
+import { DocumentMissingError, StoreFormatError } from '../tree/errors';
 
+/** @deprecated Use FileJsonStoreOptions with openOrCreateFileJsonStore. */
 export interface FileJsonOptions extends JsonOptions {
   lockTimeoutMs?: number | undefined;
 }
 
-export class FileCommitError extends CommitOutcomeUnknownError {
-  constructor(cause: unknown) {
-    super(
-      cause,
-      'The KVAS file update may have committed. Read the store before retrying.',
-    );
-    this.name = 'FileCommitError';
-  }
-}
-
-/** Another writer held the file lock beyond the requested timeout. */
-export class FileLockTimeoutError extends KvasError {
-  constructor(readonly lockPath: string) {
-    super(`Timed out acquiring KVAS file lock at ${lockPath}`);
-    this.name = 'FileLockTimeoutError';
-  }
-}
+export { FileCommitError, FileLockTimeoutError } from '../json/backend-errors';
 
 function hasCode(error: unknown, code: string): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === code;
@@ -57,7 +38,7 @@ function hasCode(error: unknown, code: string): boolean {
 async function withLock<T>(
   path: string,
   timeout: number,
-  operation: () => Promise<T>,
+  operation: (markWritten: () => void) => Promise<T>,
 ): Promise<T> {
   const expires = performance.now() + timeout;
   while (true) {
@@ -72,15 +53,21 @@ async function withLock<T>(
     }
   }
   let finished = false;
+  let written = false;
   try {
-    const result = await operation();
+    const result = await operation(() => {
+      written = true;
+    });
     finished = true;
     return result;
   } finally {
     try {
       await rmdir(path);
     } catch (error) {
-      if (finished) throw new FileCommitError(error);
+      if (finished) {
+        if (written) throw new FileCommitError(error);
+        throw error;
+      }
       // The original failure governs. Another write will report the leftover lock.
     }
   }
@@ -110,12 +97,16 @@ async function replaceFile(path: string, snapshot: string): Promise<void> {
     }
   } catch (error) {
     if (renamed) throw new FileCommitError(error);
+    try {
+      await unlink(temporary);
+    } catch {
+      // Preserve the failed write or rename as the primary error.
+    }
     throw error;
-  } finally {
-    if (!renamed) await unlink(temporary);
   }
 }
 
+/** @deprecated Use openOrCreateFileJsonStore. This factory replaces blocking scalars by default. */
 export async function openFileJson(
   filename: string,
   options?: FileJsonOptions,
@@ -149,19 +140,24 @@ export async function openFileJson(
   if (existing !== undefined) {
     loadSnapshot(existing, onScalar);
   } else {
-    await withLock(lock, timeout, async () => {
+    await withLock(lock, timeout, async (markWritten) => {
       const current = await readIfPresent();
-      if (current === undefined) await replaceFile(path, seedSnapshot(options));
-      else loadSnapshot(current, onScalar);
+      if (current === undefined) {
+        await replaceFile(path, seedSnapshot(options));
+        markWritten();
+      } else loadSnapshot(current, onScalar);
     });
   }
 
   return asyncSnapshotJson(
     read,
     <T>(edit: (current: string) => SnapshotChange<T>) =>
-      withLock(lock, timeout, async () => {
+      withLock(lock, timeout, async (markWritten) => {
         const { result, snapshot } = edit(await read());
-        if (snapshot !== undefined) await replaceFile(path, snapshot);
+        if (snapshot !== undefined) {
+          await replaceFile(path, snapshot);
+          markWritten();
+        }
         return result;
       }),
     onScalar,

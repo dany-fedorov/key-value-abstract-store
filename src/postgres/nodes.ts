@@ -1,6 +1,12 @@
 import { DocumentMissingError, StoreFormatError } from '../tree/errors';
 import { KvasError } from '../core/kvas-errors';
-import type { JsonBranch, JsonKey, JsonNode } from '../json/types';
+import { isArrayIndex } from '../json/policy';
+import type {
+  JsonBranch,
+  JsonKey,
+  JsonNode,
+  JsonPrimitive,
+} from '../json/types';
 import type { PostgresClient } from './session';
 
 export interface NodeRow {
@@ -21,10 +27,37 @@ export function branchKind(row: NodeRow): JsonBranch {
     : { type: 'object' };
 }
 
-export function segmentKey(segment: string | null): JsonKey {
-  if (segment === null)
-    throw new StoreFormatError('Invalid KVAS child segment');
-  return JSON.parse(segment) as JsonKey;
+function parseStoredJson(encoded: string | null, field: string): unknown {
+  if (typeof encoded !== 'string')
+    throw new StoreFormatError(`Invalid KVAS ${field}`);
+  try {
+    return JSON.parse(encoded);
+  } catch (cause) {
+    throw new StoreFormatError(`Invalid KVAS ${field}`, cause);
+  }
+}
+
+export function segmentKey(
+  segment: string | null,
+  parent: JsonBranch,
+): JsonKey {
+  const key = parseStoredJson(segment, 'child segment');
+  if (parent.type === 'object' && typeof key === 'string') return key;
+  if (parent.type === 'array' && isArrayIndex(key) && key < parent.length)
+    return key;
+  throw new StoreFormatError('KVAS child segment does not match its parent');
+}
+
+export function storedScalar(encoded: string | null): JsonPrimitive {
+  const value = parseStoredJson(encoded, 'leaf payload');
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  )
+    return value;
+  throw new StoreFormatError('KVAS leaf payload is not a JSON scalar');
 }
 
 export async function rootNode(

@@ -149,7 +149,7 @@ export function postgresWriter(
                   'SELECT segment FROM kvas.nodes WHERE root_id = $1 AND parent_id = $2',
                   [rootId, parent.id],
                 )
-              ).rows.map((row) => segmentKey(row['segment'] as string))
+              ).rows.map((row) => segmentKey(row['segment'] as string, kind))
             : [];
         const key = allocateJsonKey(kind, keys, path);
         await insertSubtree(client, rootId, parent.id, key, node);

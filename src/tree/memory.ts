@@ -13,6 +13,7 @@ import type {
   TreePath,
 } from './types';
 
+/** @deprecated Use MemoryTreeCreationOptions with the named memory factories. */
 export interface MemoryTreeOptions<K, B> {
   rootKind: B;
   parentKind(path: Path<K>, nextKey: K): B;
@@ -20,10 +21,11 @@ export interface MemoryTreeOptions<K, B> {
 
 /** Controls the metadata and blocking-leaf behavior of a generic memory tree. */
 export interface MemoryTreeCreationOptions<Key, BranchMetadata> {
+  /** Metadata on the empty root of the memory tree. */
   rootBranchMetadata: BranchMetadata;
   /** Metadata for an implicit branch at an absolute parent path. */
   metadataForImplicitBranch(context: {
-    parentPath: TreePath<Key>;
+    branchPath: TreePath<Key>;
     childKey: Key;
   }): BranchMetadata;
   /** Defaults to rejecting a write that would replace a blocking leaf. */
@@ -189,6 +191,7 @@ export function createMemoryDriver<K, L, B>(
   };
 }
 
+/** @deprecated Use createMemoryTree. This factory replaces blocking leaves. */
 export function memoryTree<K, L, B>(
   options: MemoryTreeOptions<K, B>,
 ): SyncWritableTree<K, L, B> {
@@ -207,6 +210,7 @@ function syncMemoryTree<K, L, B>(
   return syncTree({ inspect, keys, set, delete: remove });
 }
 
+/** @deprecated Use createAsyncMemoryTree. This factory replaces blocking leaves. */
 export function memoryTreeAsync<K, L, B>(
   options: MemoryTreeOptions<K, B>,
 ): AsyncWritableTree<K, L, B> {
@@ -246,7 +250,10 @@ function memoryTreePolicy<Key, LeafValue, BranchMetadata>(
   return {
     rootKind: options.rootBranchMetadata,
     parentKind(parentPath, childKey) {
-      return options.metadataForImplicitBranch({ parentPath, childKey });
+      return options.metadataForImplicitBranch({
+        branchPath: parentPath,
+        childKey,
+      });
     },
     ...(options.whenLeafBlocksWrite === 'replace'
       ? {}

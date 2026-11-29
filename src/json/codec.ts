@@ -18,9 +18,23 @@ function scalar(value: unknown, path: JsonPath): JsonPrimitive {
   throw new InvalidNodeError('Expected a JSON scalar', path);
 }
 
+function visitChild<T>(
+  key: JsonKey,
+  value: T,
+  path: JsonKey[],
+  visit: (current: T, path: JsonKey[]) => JsonNode,
+): JsonNode {
+  path.push(key);
+  try {
+    return visit(value, path);
+  } finally {
+    path.pop();
+  }
+}
+
 export function encodeJson(value: unknown): JsonNode {
   const ancestors = new Set<object>();
-  function visit(current: unknown, path: JsonPath): JsonNode {
+  function visit(current: unknown, path: JsonKey[]): JsonNode {
     if (!current || typeof current !== 'object')
       return leaf(scalar(current, path));
     if (ancestors.has(current))
@@ -33,7 +47,7 @@ export function encodeJson(value: unknown): JsonNode {
       for (const key of Object.getOwnPropertyNames(current)) {
         const index = Number(key);
         if (isArrayIndex(index) && String(index) === key)
-          entries.push([index, visit(current[index], [...path, index])]);
+          entries.push([index, visitChild(index, current[index], path, visit)]);
       }
       result = branch({ type: 'array', length }, entries);
     } else {
@@ -45,7 +59,7 @@ export function encodeJson(value: unknown): JsonNode {
         { type: 'object' },
         Object.entries(current).map(([key, child]) => [
           key,
-          visit(child, [...path, key]),
+          visitChild(key, child, path, visit),
         ]),
       );
     }
@@ -70,7 +84,7 @@ export function decodeJson(node: JsonNode): JsonValue {
 
 export function normalizeJsonNode(node: JsonNode): JsonNode {
   const ancestors = new Set<JsonNode>();
-  function visit(current: JsonNode, path: JsonPath): JsonNode {
+  function visit(current: JsonNode, path: JsonKey[]): JsonNode {
     if (current?.kind === 'leaf') return leaf(scalar(current.value, path));
     if (current?.kind !== 'branch' || !Array.isArray(current.entries)) {
       throw new InvalidNodeError('Expected a tree branch or leaf', path);
@@ -109,7 +123,10 @@ export function normalizeJsonNode(node: JsonNode): JsonNode {
       if (seen.has(key))
         throw new InvalidNodeError('Duplicate branch key', [...path, key]);
       seen.add(key);
-      return [key === 0 ? 0 : key, visit(child, [...path, key])] as const;
+      return [
+        key === 0 ? 0 : key,
+        visitChild(key, child, path, visit),
+      ] as const;
     });
     ancestors.delete(current);
     return branch(copy, entries);

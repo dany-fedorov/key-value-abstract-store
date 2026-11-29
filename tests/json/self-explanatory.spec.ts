@@ -73,6 +73,37 @@ test('adapts a scoped synchronous store, with readonly input and scoped tree pat
   });
 });
 
+test('the sync-to-async bridge captures a child-iteration path at the call site', async () => {
+  const store = asAsyncJsonStore(
+    createMemoryJsonStore({
+      seedIfMissing: { first: { expected: true }, second: { wrong: true } },
+    }),
+  );
+  const path = ['first'];
+  const keys = store.childKeys(path);
+  path[0] = 'second';
+  const result: unknown[] = [];
+  for await (const key of keys) result.push(key);
+  expect(result).toEqual(['expected']);
+});
+
+test('reads a supplied memory seed once', () => {
+  let reads = 0;
+  const store = createMemoryJsonStore({
+    get seedIfMissing() {
+      return { sequence: ++reads };
+    },
+  });
+  expect(store.readSnapshot()).toEqual({ sequence: 1 });
+  expect(reads).toBe(1);
+});
+
+test('named factories reject legacy option names instead of changing their meaning silently', () => {
+  const options = { initial: { title: 'keep' } };
+  // @ts-expect-error Old initializer keys must not type-check on the named API.
+  expect(() => createMemoryJsonStore(options)).toThrow(/seedIfMissing/);
+});
+
 test('uses an explicit live view and returns a generated child key', () => {
   const store = createMemoryJsonStore();
   const mutablePath = ['user'];

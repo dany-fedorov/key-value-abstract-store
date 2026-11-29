@@ -82,13 +82,19 @@ test('conditional writes preserve both racing sibling writes and allocate distin
 });
 
 test('an oversized update leaves the previously committed root intact', async () => {
-  const store = await openDynamoJson(client, table, randomUUID(), {
-    initial: { small: true },
+  const store = await openOrCreateDynamoDbJsonStore(client, {
+    tableName: table,
+    documentId: randomUUID(),
+    seedIfMissing: { small: true },
   });
   await expect(store.set(['large'], 'x'.repeat(400 * 1024))).rejects.toThrow(
     DocumentTooLargeError,
   );
   expect(await store.get([])).toEqual({ small: true });
+  const compatible = await openDynamoJson(client, table, randomUUID());
+  await expect(
+    compatible.set(['large'], 'x'.repeat(400 * 1024)),
+  ).rejects.toBeInstanceOf(RangeError);
 });
 
 test.each([

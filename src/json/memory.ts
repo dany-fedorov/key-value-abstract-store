@@ -29,9 +29,8 @@ export function memoryJsonDriver(
   options?: JsonOptions,
   snapshot?: JsonNode,
 ): SyncJsonDriver {
-  const initial =
-    snapshot ??
-    (options?.initial === undefined ? undefined : encodeJson(options.initial));
+  const seed = snapshot === undefined ? options?.initial : undefined;
+  const initial = seed === undefined ? snapshot : encodeJson(seed);
   if (initial?.kind === 'leaf')
     throw new InvalidNodeError('A JSON root must be an object or an array');
   const driver = createMemoryDriver<JsonKey, JsonPrimitive, JsonBranch>(
@@ -60,12 +59,12 @@ export function memoryJsonDriver(
   };
 }
 
-/** Creates a synchronous memory-backed JSON store with the original scalar policy. */
+/** @deprecated Use createMemoryJsonStore. This factory replaces blocking scalars by default. */
 export function memoryJson(options?: JsonOptions): SyncJsonStoreView {
   return syncJsonView(memoryJsonDriver(options));
 }
 
-/** Creates an in-memory store immediately. Its operations return promises or async iterables. */
+/** @deprecated Use createAsyncMemoryJsonStore. This factory replaces blocking scalars by default. */
 export function memoryJsonAsync(options?: JsonOptions): AsyncJsonStoreView {
   const driver = memoryJsonDriver(options);
   return asyncJsonView({
