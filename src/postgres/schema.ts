@@ -1,3 +1,4 @@
+import { StoreFormatError } from '../tree/errors';
 import { transaction, WRITE_TRANSACTION } from './session';
 import type { PostgresPool } from './session';
 
@@ -18,7 +19,7 @@ export async function installPostgresSchema(pool: PostgresPool): Promise<void> {
     ).rows[0];
     if (version) {
       if (version['version'] !== 1) {
-        throw new Error(
+        throw new StoreFormatError(
           'Unsupported KVAS PostgreSQL schema version. Use a KVAS release for that schema.',
         );
       }

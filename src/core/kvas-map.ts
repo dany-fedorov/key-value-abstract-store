@@ -60,24 +60,33 @@ export abstract class KvasMap<KTP extends KvasTypeParameters> {
   ): KvasSyncOrPromiseResult<KvasMapPushResult<KTP>>;
 
   listEntries(): KvasSyncOrPromiseResult<KvasMapEntry<KTP>[]> {
-    const returnFromKeys = (keys: KTP['Key'][]) => {
-      if (!keys) {
-        throw new KvasError('listKeys is not implemented');
+    const addEntry = (
+      entries: KvasMapEntry<KTP>[],
+      key: KTP['Key'],
+      result: KvasMapGetKeyResult<KTP>,
+    ) => {
+      if (result.type === undefined) return;
+      entries.push({ key, value: result.value as KvasMapEntry<KTP>['value'] });
+    };
+    const sync = (): KvasMapEntry<KTP>[] => {
+      const listed = this.listKeys();
+      if (!listed.sync)
+        throw new KvasError('This map cannot list keys synchronously');
+      const entries: KvasMapEntry<KTP>[] = [];
+      for (const key of listed.sync()) {
+        const lookup = this.getKey(key);
+        if (!lookup.sync)
+          throw new KvasError('This map cannot read entries synchronously');
+        addEntry(entries, key, lookup.sync());
       }
-      return keys.map((k) => ({
-        key: k,
-        value: this.getKey(k).sync?.(),
-      }));
+      return entries;
     };
-    const sync = () => {
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-expect-error
-      const keys = this.listKeys().sync();
-      return returnFromKeys(keys);
-    };
-    const promise = async () => {
-      const keys = await this.listKeys().promise();
-      return returnFromKeys(keys);
+    const promise = async (): Promise<KvasMapEntry<KTP>[]> => {
+      const entries: KvasMapEntry<KTP>[] = [];
+      for (const key of await this.listKeys().promise()) {
+        addEntry(entries, key, await this.getKey(key).promise());
+      }
+      return entries;
     };
     return {
       sync,
@@ -104,4 +113,4 @@ export type KvasEMapAsyncMixin<JSO> = {
 };
 
 export type KvasEMapAsync<KM extends KvasMap<any>, JSO> = KM &
-  KvasEMapSyncMixin<JSO>;
+  KvasEMapAsyncMixin<JSO>;

@@ -73,7 +73,20 @@ try {
   const store = pkg.memoryJson();
   store.set(['a', 1], null);
   assert.deepEqual(store.get([]), { a: [, null] });
-  for (const factory of ['openFileJson', 'openSqliteJson', 'openDynamoJson']) {
+  const named = pkg.createMemoryJsonStore({ seedIfMissing: { title: 'keep' } });
+  assert.throws(() => named.set(['title', 'child'], true), {
+    reason: 'blocked-by-scalar',
+  });
+  assert.deepEqual(named.viewAt(['title']).readSnapshot(), 'keep');
+  for (const factory of [
+    'openFileJson',
+    'openSqliteJson',
+    'openDynamoJson',
+    'openOrCreateFileJsonStore',
+    'openOrCreateSqliteJsonStore',
+    'openOrCreatePostgresJsonStore',
+    'openOrCreateDynamoDbJsonStore',
+  ]) {
     assert.equal(typeof pkg[factory], 'function');
   }
   assert.throws(() => fromConsumer.resolve('pg'), { code: 'MODULE_NOT_FOUND' });
@@ -87,6 +100,8 @@ try {
       "import { memoryJsonAsync, memoryTree, leaf } from 'key-value-abstract-store';",
       "import type { AsyncJsonStore, SyncTree } from 'key-value-abstract-store';",
       "import { openFileJson, openSqliteJson, openDynamoJson } from 'key-value-abstract-store';",
+      "import { createAsyncMemoryJsonStore, createMemoryTree } from 'key-value-abstract-store';",
+      "import type { AsyncJsonStoreView, SyncWritableTree } from 'key-value-abstract-store';",
       "import { KvasMap } from 'key-value-abstract-store/core';",
       'const store: AsyncJsonStore = memoryJsonAsync();',
       "const tree: SyncTree<symbol, Uint8Array, 'directory'> = memoryTree({ rootKind: 'directory', parentKind: () => 'directory' });",
@@ -94,6 +109,10 @@ try {
       'void store.get([]);',
       'void KvasMap;',
       'void [openFileJson, openSqliteJson, openDynamoJson];',
+      'const named: AsyncJsonStoreView = createAsyncMemoryJsonStore({ seedIfMissing: { a: [1] } as const });',
+      "void named.viewAt(['a']).insertChildWithGeneratedKey([], 2);",
+      "const namedTree: SyncWritableTree<string, Uint8Array, 'directory'> = createMemoryTree({ rootBranchMetadata: 'directory', metadataForImplicitBranch: () => 'directory' });",
+      "namedTree.viewAt(['folder']).set(['file'], leaf(Uint8Array.of(5)));",
     ].join('\n'),
   );
   run(

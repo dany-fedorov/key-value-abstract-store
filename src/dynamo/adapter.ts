@@ -6,8 +6,16 @@ import {
   seedSnapshot,
 } from '../json/snapshot';
 import type { SnapshotChange } from '../json/snapshot';
-import type { AsyncJsonStore } from '../json/store';
-import type { JsonOptions } from '../json/types';
+import type { AsyncJsonStoreView } from '../json/store';
+import { toJsonOptions } from '../json/types';
+import type { JsonOptions, JsonStoreOptions } from '../json/types';
+import { KvasError } from '../core/kvas-errors';
+import {
+  CommitOutcomeUnknownError,
+  DocumentMissingError,
+  DocumentTooLargeError,
+  StoreFormatError,
+} from '../tree/errors';
 
 type StringAttributes = Record<string, { S: string }>;
 
@@ -28,19 +36,20 @@ export interface DynamoJsonClient {
 
 export interface DynamoJsonOptions extends JsonOptions {
   /** Maximum conditional-write attempts per operation, including the first. */
-  maxWriteAttempts?: number;
+  maxWriteAttempts?: number | undefined;
 }
 
-export class DynamoWriteConflictError extends Error {
+export class DynamoWriteConflictError extends KvasError {
   constructor() {
     super('KVAS DynamoDB write exceeded its conflict retry limit');
     this.name = 'DynamoWriteConflictError';
   }
 }
 
-export class DynamoCommitError extends Error {
-  constructor(readonly cause: unknown) {
+export class DynamoCommitError extends CommitOutcomeUnknownError {
+  constructor(cause: unknown) {
     super(
+      cause,
       'DynamoDB commit outcome is unknown. Read the store before retrying.',
     );
     this.name = 'DynamoCommitError';
@@ -59,6 +68,17 @@ function isConflict(error: unknown): boolean {
   );
 }
 
+function isUnknownWriteOutcome(error: unknown): boolean {
+  if (error instanceof DocumentTooLargeError) return false;
+  const metadata = (error as ServiceError | undefined)?.$metadata;
+  return (
+    (metadata?.attempts ?? 1) > 1 ||
+    (!isConflict(error) &&
+      (metadata?.httpStatusCode === undefined ||
+        metadata.httpStatusCode >= 500))
+  );
+}
+
 function textAttribute(attribute: unknown): string | undefined {
   if (!attribute || typeof attribute !== 'object') return undefined;
   const value = (attribute as { S?: unknown }).S;
@@ -70,7 +90,7 @@ export async function openDynamoJson(
   tableName: string,
   rootId: string,
   options?: DynamoJsonOptions,
-): Promise<AsyncJsonStore> {
+): Promise<AsyncJsonStoreView> {
   const key = JSON.stringify(rootId);
   if (Buffer.byteLength(key) > 2048)
     throw new RangeError('Encoded DynamoDB root ID exceeds 2,048 bytes');
@@ -90,13 +110,14 @@ export async function openDynamoJson(
     const version = textAttribute(Item['kvas_version']);
     const snapshot = textAttribute(Item['kvas_snapshot']);
     if (version === undefined || snapshot === undefined)
-      throw new Error('Invalid KVAS DynamoDB item');
+      throw new StoreFormatError('Invalid KVAS DynamoDB item');
     return { version, snapshot };
   }
 
   async function read() {
     const current = await find();
-    if (!current) throw new Error('KVAS DynamoDB root no longer exists');
+    if (!current)
+      throw new DocumentMissingError('KVAS DynamoDB root no longer exists');
     return current;
   }
 
@@ -113,7 +134,10 @@ export async function openDynamoJson(
       0,
     );
     if (itemBytes > 400 * 1024)
-      throw new RangeError('DynamoDB JSON store item exceeds 400 KiB');
+      throw new DocumentTooLargeError(
+        'DynamoDB JSON store item exceeds 400 KiB',
+        400 * 1024,
+      );
     if (expected === undefined) {
       await client.putItem({
         TableName: tableName,
@@ -136,10 +160,14 @@ export async function openDynamoJson(
   if (current) {
     loadSnapshot(current.snapshot, onScalar);
   } else {
+    const seed = seedSnapshot(options);
     try {
-      await write(seedSnapshot(options));
+      await write(seed);
     } catch (error) {
-      if (!isConflict(error)) throw error;
+      if (!isConflict(error)) {
+        if (isUnknownWriteOutcome(error)) throw new DynamoCommitError(error);
+        throw error;
+      }
       loadSnapshot((await read()).snapshot, onScalar);
     }
   }
@@ -155,20 +183,10 @@ export async function openDynamoJson(
           await write(snapshot, current.version);
           return result;
         } catch (error) {
-          const metadata = (error as ServiceError | undefined)?.$metadata;
           // The first request may have committed before the client retried it.
-          if ((metadata?.attempts ?? 1) > 1) throw new DynamoCommitError(error);
+          if (isUnknownWriteOutcome(error)) throw new DynamoCommitError(error);
           // Only a definitive condition failure is safe to replay.
-          if (!isConflict(error)) {
-            if (
-              !(error instanceof RangeError) &&
-              (metadata?.httpStatusCode === undefined ||
-                metadata.httpStatusCode >= 500)
-            ) {
-              throw new DynamoCommitError(error);
-            }
-            throw error;
-          }
+          if (!isConflict(error)) throw error;
         }
         if (attempt + 1 < maxAttempts) {
           await setTimeout(Math.random() * Math.min(2 ** attempt, 32));
@@ -177,5 +195,30 @@ export async function openDynamoJson(
       throw new DynamoWriteConflictError();
     },
     onScalar,
+  );
+}
+
+export interface DynamoDbJsonStoreOptions extends JsonStoreOptions {
+  /** Existing table with the string partition key root_id and no sort key. */
+  tableName: string;
+  /** Document identifier, up to 2048 bytes after JSON encoding. */
+  documentId: string;
+  /** Maximum attempts per write, including the first. Defaults to 16. */
+  maxWriteAttempts?: number | undefined;
+}
+
+/** Opens or creates a document. Use a client with getItem and putItem and disable its transport retries. */
+export async function openOrCreateDynamoDbJsonStore(
+  client: DynamoJsonClient,
+  options: DynamoDbJsonStoreOptions,
+): Promise<AsyncJsonStoreView> {
+  const settings = Object.assign(toJsonOptions(options), {
+    maxWriteAttempts: options.maxWriteAttempts,
+  });
+  return openDynamoJson(
+    client,
+    options.tableName,
+    options.documentId,
+    settings,
   );
 }

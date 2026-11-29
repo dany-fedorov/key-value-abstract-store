@@ -268,38 +268,36 @@ export class KvasInMemoryJsonMap<P extends JsonPrimitive> extends KvasMap<
         this.setKey(key, value)?.sync?.();
         return { key };
       }
-      const numKeys = this.listKeys()
-        ?.sync?.()
-        ?.filter((k) => {
-          if (typeof k === 'number') {
-            return true;
-          }
-          const m = k.match(/^\d+$/);
-          if (m) {
-            return true;
-          }
-          return false;
-        })
-        .map((k) => Number(k))
-        .sort();
-      const _k =
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-expect-error
-        numKeys.length === 0
-          ? 0
-          : // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-            // @ts-expect-error
-            (numKeys[
-              // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-              // @ts-expect-error
-              numKeys.length - 1
-            ] as KvasInMemoryJsonTypeParameters<P>['Key']) + 1;
-      let k = _k;
       if (this.mapType === KvasInMemoryJsonMapType.OBJECT) {
-        k = String(_k);
+        let next = -1n;
+        for (const existing of Object.keys(this.host)) {
+          if (/^\d+$/.test(existing)) {
+            const numeric = BigInt(existing);
+            if (numeric > next) next = numeric;
+          }
+        }
+        const generated = String(next + 1n);
+        this.setKey(generated, value).sync?.();
+        return { key: generated };
       }
-      this.setKey(k, value)?.sync?.();
-      return { key: k };
+      let nextIndex = 0;
+      for (const existing of Object.keys(this.host)) {
+        const index = Number(existing);
+        if (
+          Number.isInteger(index) &&
+          index >= 0 &&
+          index < 4294967295 &&
+          String(index) === existing &&
+          index >= nextIndex
+        ) {
+          nextIndex = index + 1;
+        }
+      }
+      if (nextIndex === 4294967295) {
+        throw new KvasInMemoryJsonError('Array length limit reached');
+      }
+      this.setKey(nextIndex, value)?.sync?.();
+      return { key: nextIndex };
     };
     return {
       sync,

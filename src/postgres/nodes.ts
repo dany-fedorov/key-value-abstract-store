@@ -1,3 +1,5 @@
+import { DocumentMissingError, StoreFormatError } from '../tree/errors';
+import { KvasError } from '../core/kvas-errors';
 import type { JsonBranch, JsonKey, JsonNode } from '../json/types';
 import type { PostgresClient } from './session';
 
@@ -20,7 +22,8 @@ export function branchKind(row: NodeRow): JsonBranch {
 }
 
 export function segmentKey(segment: string | null): JsonKey {
-  if (segment === null) throw new Error('Invalid KVAS child segment');
+  if (segment === null)
+    throw new StoreFormatError('Invalid KVAS child segment');
   return JSON.parse(segment) as JsonKey;
 }
 
@@ -33,7 +36,8 @@ export async function rootNode(
     [rootId],
   );
   const row = result.rows[0];
-  if (!row) throw new Error('KVAS PostgreSQL root no longer exists');
+  if (!row)
+    throw new DocumentMissingError('KVAS PostgreSQL root no longer exists');
   return row as unknown as NodeRow;
 }
 
@@ -77,7 +81,7 @@ export async function insertSubtree(
   );
   const id = rows[0]?.['id'];
   if (typeof id !== 'string')
-    throw new Error('KVAS node insert did not return its ID');
+    throw new KvasError('KVAS node insert did not return its ID');
   if (node.kind === 'branch') {
     for (const [childKey, child] of node.entries)
       await insertSubtree(client, rootId, id, childKey, child);

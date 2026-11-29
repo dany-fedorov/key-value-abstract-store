@@ -1,23 +1,28 @@
 import { readLogo } from '../examples/binary-tree';
 import { editPreferences } from '../examples/preferences';
-import { asyncTree, leaf, memoryJsonAsync, memoryTreeAsync } from '../src';
+import {
+  createAsyncTreeFromDriver,
+  leaf,
+  createAsyncMemoryJsonStore,
+  createAsyncMemoryTree,
+} from '../src';
 
 test('the preferences example runs in memory', async () => {
-  expect(await editPreferences(memoryJsonAsync())).toEqual({
+  expect(await editPreferences(createAsyncMemoryJsonStore())).toEqual({
     preferences: { theme: 'dark' },
     drafts: [{ title: 'Ready for review' }],
   });
 });
 
 test('the binary example enumerates two children and requests just the logo', async () => {
-  const tree = memoryTreeAsync<string, Uint8Array, 'directory'>({
-    rootKind: 'directory',
-    parentKind: () => 'directory',
+  const tree = createAsyncMemoryTree<string, Uint8Array, 'directory'>({
+    rootBranchMetadata: 'directory',
+    metadataForImplicitBranch: () => 'directory',
   });
   await tree.set(['assets', 'logo'], leaf(Uint8Array.of(1, 2)));
   await tree.set(['assets', 'banner'], leaf(Uint8Array.of(3, 4)));
   const reads: Array<readonly string[]> = [];
-  const reader = asyncTree({
+  const reader = createAsyncTreeFromDriver({
     inspect(path) {
       reads.push(path);
       return tree.inspect(path);

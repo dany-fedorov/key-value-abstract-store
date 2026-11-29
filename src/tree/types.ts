@@ -1,4 +1,6 @@
-export type Path<K> = readonly K[];
+/** Root-relative keys for a driver, or view-relative keys for a scoped tree. */
+export type TreePath<Key> = readonly Key[];
+export type Path<K> = TreePath<K>;
 
 export type Leaf<L> = { readonly kind: 'leaf'; readonly value: L };
 export type Branch<K, L, B> = {
@@ -6,16 +8,24 @@ export type Branch<K, L, B> = {
   readonly branchKind: B;
   readonly entries: readonly (readonly [K, Input<K, L, B>])[];
 };
-export type Input<K, L, B> = Leaf<L> | Branch<K, L, B>;
-export type Inspection<L, B> =
-  | { kind: 'missing' }
-  | Leaf<L>
-  | { kind: 'branch'; branchKind: B };
+/** A leaf value or explicit subtree to write. */
+export type TreeNodeInput<Key, LeafValue, BranchMetadata> =
+  | Leaf<LeafValue>
+  | Branch<Key, LeafValue, BranchMetadata>;
+export type Input<K, L, B> = TreeNodeInput<K, L, B>;
+/** Shallow observation of a missing node, leaf, or branch. */
+export type NodeInspection<LeafValue, BranchMetadata> =
+  | { readonly kind: 'missing' }
+  | Leaf<LeafValue>
+  | { readonly kind: 'branch'; readonly branchKind: BranchMetadata };
+export type Inspection<L, B> = NodeInspection<L, B>;
 
+/** Wraps an opaque value. The generic memory tree retains it by reference. */
 export function leaf<L>(value: L): Leaf<L> {
   return { kind: 'leaf', value };
 }
 
+/** Describes a subtree from its metadata and keyed child nodes. */
 export function branch<K, L, B>(
   branchKind: B,
   entries: Branch<K, L, B>['entries'],
@@ -39,12 +49,77 @@ export interface SyncAllocatingTree<K, L, B> extends SyncTree<K, L, B> {
   at(path: Path<K>): SyncAllocatingTree<K, L, B>;
   push(path: Path<K>, node: Input<K, L, B>): K;
 }
-export type SyncReadDriver<K, L, B> = Omit<SyncReadTree<K, L, B>, 'at'>;
-export type SyncWriteDriver<K, L, B> = Omit<SyncTree<K, L, B>, 'at'>;
-export type SyncAllocatingDriver<K, L, B> = Omit<
-  SyncAllocatingTree<K, L, B>,
-  'at'
+/** Provides shallow inspection and immediate children for absolute paths. */
+export interface SyncReadableTreeDriver<Key, LeafValue, BranchMetadata> {
+  /** Reads the selected node itself, leaving child enumeration to keys. */
+  inspect(
+    absolutePath: TreePath<Key>,
+  ): NodeInspection<LeafValue, BranchMetadata>;
+  /** Enumerates immediate keys. Callers close or exhaust resource-backed iterators. */
+  keys(absolutePath: TreePath<Key>): Iterable<Key>;
+}
+
+/** Provides readable operations and whole-path writes. */
+export interface SyncWritableTreeDriver<Key, LeafValue, BranchMetadata>
+  extends SyncReadableTreeDriver<Key, LeafValue, BranchMetadata> {
+  set(
+    absolutePath: TreePath<Key>,
+    node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+  ): void;
+  delete(absolutePath: TreePath<Key>): boolean;
+}
+
+/** Adds a child while generating its key. */
+export interface SyncTreeDriverWithGeneratedKeys<Key, LeafValue, BranchMetadata>
+  extends SyncWritableTreeDriver<Key, LeafValue, BranchMetadata> {
+  push(
+    absoluteParentPath: TreePath<Key>,
+    node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+  ): Key;
+}
+
+export type SyncReadDriver<K, L, B> = SyncReadableTreeDriver<K, L, B>;
+export type SyncWriteDriver<K, L, B> = SyncWritableTreeDriver<K, L, B>;
+export type SyncAllocatingDriver<K, L, B> = SyncTreeDriverWithGeneratedKeys<
+  K,
+  L,
+  B
 >;
+
+/** A live read view over a tree. */
+export interface SyncReadableTree<Key, LeafValue, BranchMetadata>
+  extends SyncReadTree<Key, LeafValue, BranchMetadata> {
+  readonly viewPath: TreePath<Key>;
+  at(path: TreePath<Key>): SyncReadableTree<Key, LeafValue, BranchMetadata>;
+  /** Selects a live relative view without performing I/O. */
+  viewAt(path: TreePath<Key>): SyncReadableTree<Key, LeafValue, BranchMetadata>;
+  inspectNode(path?: TreePath<Key>): NodeInspection<LeafValue, BranchMetadata>;
+  childKeys(path?: TreePath<Key>): Iterable<Key>;
+}
+
+/** A live tree view that can replace and remove nodes. */
+export interface SyncWritableTree<Key, LeafValue, BranchMetadata>
+  extends SyncTree<Key, LeafValue, BranchMetadata>,
+    SyncReadableTree<Key, LeafValue, BranchMetadata> {
+  at(path: TreePath<Key>): SyncWritableTree<Key, LeafValue, BranchMetadata>;
+  viewAt(path: TreePath<Key>): SyncWritableTree<Key, LeafValue, BranchMetadata>;
+}
+
+/** A writable tree view that supports generated child keys. */
+export interface SyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>
+  extends SyncAllocatingTree<Key, LeafValue, BranchMetadata>,
+    SyncWritableTree<Key, LeafValue, BranchMetadata> {
+  at(
+    path: TreePath<Key>,
+  ): SyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>;
+  viewAt(
+    path: TreePath<Key>,
+  ): SyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>;
+  insertChildWithGeneratedKey(
+    parentPath: TreePath<Key>,
+    node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+  ): Key;
+}
 
 export interface AsyncReadTree<K, L, B> {
   at(path: Path<K>): AsyncReadTree<K, L, B>;
@@ -62,9 +137,83 @@ export interface AsyncAllocatingTree<K, L, B> extends AsyncTree<K, L, B> {
   at(path: Path<K>): AsyncAllocatingTree<K, L, B>;
   push(path: Path<K>, node: Input<K, L, B>): Promise<K>;
 }
-export type AsyncReadDriver<K, L, B> = Omit<AsyncReadTree<K, L, B>, 'at'>;
-export type AsyncWriteDriver<K, L, B> = Omit<AsyncTree<K, L, B>, 'at'>;
-export type AsyncAllocatingDriver<K, L, B> = Omit<
-  AsyncAllocatingTree<K, L, B>,
-  'at'
+/** Provides shallow inspection and immediate children for absolute paths. */
+export interface AsyncReadableTreeDriver<Key, LeafValue, BranchMetadata> {
+  /** Reads the selected node itself, leaving child enumeration to keys. */
+  inspect(
+    absolutePath: TreePath<Key>,
+  ): Promise<NodeInspection<LeafValue, BranchMetadata>>;
+  /** Enumerates immediate keys. Callers close or exhaust resource-backed iterators. */
+  keys(absolutePath: TreePath<Key>): AsyncIterable<Key>;
+}
+
+/** Provides readable operations and whole-path writes. */
+export interface AsyncWritableTreeDriver<Key, LeafValue, BranchMetadata>
+  extends AsyncReadableTreeDriver<Key, LeafValue, BranchMetadata> {
+  set(
+    absolutePath: TreePath<Key>,
+    node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+  ): Promise<void>;
+  delete(absolutePath: TreePath<Key>): Promise<boolean>;
+}
+
+/** Adds a child while generating its key. */
+export interface AsyncTreeDriverWithGeneratedKeys<
+  Key,
+  LeafValue,
+  BranchMetadata,
+> extends AsyncWritableTreeDriver<Key, LeafValue, BranchMetadata> {
+  push(
+    absoluteParentPath: TreePath<Key>,
+    node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+  ): Promise<Key>;
+}
+
+export type AsyncReadDriver<K, L, B> = AsyncReadableTreeDriver<K, L, B>;
+export type AsyncWriteDriver<K, L, B> = AsyncWritableTreeDriver<K, L, B>;
+export type AsyncAllocatingDriver<K, L, B> = AsyncTreeDriverWithGeneratedKeys<
+  K,
+  L,
+  B
 >;
+
+/** A live read view over a tree. */
+export interface AsyncReadableTree<Key, LeafValue, BranchMetadata>
+  extends AsyncReadTree<Key, LeafValue, BranchMetadata> {
+  readonly viewPath: TreePath<Key>;
+  at(path: TreePath<Key>): AsyncReadableTree<Key, LeafValue, BranchMetadata>;
+  /** Selects a live relative view without performing I/O. */
+  viewAt(
+    path: TreePath<Key>,
+  ): AsyncReadableTree<Key, LeafValue, BranchMetadata>;
+  inspectNode(
+    path?: TreePath<Key>,
+  ): Promise<NodeInspection<LeafValue, BranchMetadata>>;
+  childKeys(path?: TreePath<Key>): AsyncIterable<Key>;
+}
+
+/** A live tree view that can replace and remove nodes. */
+export interface AsyncWritableTree<Key, LeafValue, BranchMetadata>
+  extends AsyncTree<Key, LeafValue, BranchMetadata>,
+    AsyncReadableTree<Key, LeafValue, BranchMetadata> {
+  at(path: TreePath<Key>): AsyncWritableTree<Key, LeafValue, BranchMetadata>;
+  viewAt(
+    path: TreePath<Key>,
+  ): AsyncWritableTree<Key, LeafValue, BranchMetadata>;
+}
+
+/** A writable tree view that supports generated child keys. */
+export interface AsyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>
+  extends AsyncAllocatingTree<Key, LeafValue, BranchMetadata>,
+    AsyncWritableTree<Key, LeafValue, BranchMetadata> {
+  at(
+    path: TreePath<Key>,
+  ): AsyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>;
+  viewAt(
+    path: TreePath<Key>,
+  ): AsyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>;
+  insertChildWithGeneratedKey(
+    parentPath: TreePath<Key>,
+    node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+  ): Promise<Key>;
+}

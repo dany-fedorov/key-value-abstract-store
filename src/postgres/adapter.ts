@@ -1,7 +1,8 @@
 import { encodeJson, normalizeJsonNode } from '../json/codec';
 import { asyncJsonView } from '../json/store';
-import type { AsyncJsonStore } from '../json/store';
-import type { JsonOptions } from '../json/types';
+import type { AsyncJsonStoreView } from '../json/store';
+import { toJsonOptions } from '../json/types';
+import type { JsonOptions, JsonStoreOptions } from '../json/types';
 import { InvalidNodeError } from '../tree/errors';
 import { insertSubtree } from './nodes';
 import { postgresReader } from './read';
@@ -23,7 +24,7 @@ export async function openPostgresJson(
   pool: PostgresPool,
   rootId: string,
   options?: JsonOptions,
-): Promise<AsyncJsonStore> {
+): Promise<AsyncJsonStoreView> {
   const onScalar = options?.onScalar;
   const storedId = encodeRootId(rootId);
   await ensureRoot(pool, storedId, options);
@@ -48,18 +49,36 @@ async function ensureRoot(
   rootId: string,
   options?: JsonOptions,
 ) {
-  await transaction(pool, WRITE_TRANSACTION, async (client) => {
-    const { rows } = await client.query(
-      'INSERT INTO kvas.roots (root_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING root_id',
-      [rootId],
-    );
-    if (!rows.length) return;
-    const provided = options?.initial;
-    const initial = normalizeJsonNode(
-      encodeJson(provided === undefined ? {} : provided),
-    );
-    if (initial.kind === 'leaf')
-      throw new InvalidNodeError('A JSON root must be an object or an array');
-    await insertSubtree(client, rootId, null, null, initial);
-  });
+  await transaction(
+    pool,
+    WRITE_TRANSACTION,
+    async (client) => {
+      const { rows } = await client.query(
+        'INSERT INTO kvas.roots (root_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING root_id',
+        [rootId],
+      );
+      if (!rows.length) return;
+      const provided = options?.initial;
+      const initial = normalizeJsonNode(
+        encodeJson(provided === undefined ? {} : provided),
+      );
+      if (initial.kind === 'leaf')
+        throw new InvalidNodeError('A JSON root must be an object or an array');
+      await insertSubtree(client, rootId, null, null, initial);
+    },
+    true,
+  );
+}
+
+export interface PostgresJsonStoreOptions extends JsonStoreOptions {
+  /** Document identifier, up to 1024 bytes after JSON encoding. */
+  documentId: string;
+}
+
+/** Opens or creates a document. Install the KVAS schema first and close the pool yourself. */
+export async function openOrCreatePostgresJsonStore(
+  pool: PostgresPool,
+  options: PostgresJsonStoreOptions,
+): Promise<AsyncJsonStoreView> {
+  return openPostgresJson(pool, options.documentId, toJsonOptions(options));
 }

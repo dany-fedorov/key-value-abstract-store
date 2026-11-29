@@ -1,5 +1,14 @@
 import { KvasInMemoryJsonDataSource } from '@in-memory-json/kvas-in-memory-json-data-source';
 
+it('allocates above existing numeric keys without overwriting entries', () => {
+  const store = KvasInMemoryJsonDataSource.createSyncDataSource();
+  store.setJSO(['items'], { '9': 'nine', '10': 'ten' });
+  expect(store.push(['items'], 'new').key).toBe('11');
+  expect(store.getJSO(['items', '10']).prop.value).toBe('ten');
+  store.setJSO(['items', '9007199254740993'], 'large');
+  expect(store.push(['items'], 'next').key).toBe('9007199254740994');
+});
+
 it('should push to object selecting key automatically', () => {
   const ds = KvasInMemoryJsonDataSource.createSyncDataSource();
   const path = ['b', 'c'];

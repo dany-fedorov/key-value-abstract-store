@@ -1,0 +1,39 @@
+import { core, inMemoryJson } from '../../src';
+
+test('legacy listing exposes entry values in both modes', async () => {
+  const map = new inMemoryJson.KvasInMemoryJsonMap({ data: { a: 'one' } });
+  expect(map.listEntries().sync?.()).toEqual([{ key: 'a', value: 'one' }]);
+  await expect(map.listEntries().promise()).resolves.toEqual([
+    { key: 'a', value: 'one' },
+  ]);
+});
+
+test('legacy async-only maps read entries asynchronously', async () => {
+  class AsyncOnlyMap extends core.KvasMap<
+    core.KvasTypeParameters<string, string>
+  > {
+    listKeys() {
+      return { promise: async () => ['a'] };
+    }
+    getKey() {
+      return {
+        promise: async () => ({
+          type: core.KvasValueType.PRIMITIVE,
+          value: 'one',
+        }),
+      };
+    }
+    setKey() {
+      return { promise: async () => ({}) };
+    }
+    deleteKey() {
+      return { promise: async () => ({ found: false }) };
+    }
+    push() {
+      return { promise: async () => ({ key: 'later' }) };
+    }
+  }
+  await expect(new AsyncOnlyMap().listEntries().promise()).resolves.toEqual([
+    { key: 'a', value: 'one' },
+  ]);
+});

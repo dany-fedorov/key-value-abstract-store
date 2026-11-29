@@ -10,12 +10,18 @@ import {
   validateJsonPath,
 } from './policy';
 import { asyncJsonView, syncJsonView } from './store';
-import type { SyncJsonDriver, SyncJsonStore, AsyncJsonStore } from './store';
+import type {
+  SyncJsonDriver,
+  SyncJsonStoreView,
+  AsyncJsonStoreView,
+} from './store';
+import { toJsonOptions } from './types';
 import type {
   JsonBranch,
   JsonKey,
   JsonNode,
   JsonOptions,
+  JsonStoreOptions,
   JsonPrimitive,
 } from './types';
 
@@ -54,11 +60,13 @@ export function memoryJsonDriver(
   };
 }
 
-export function memoryJson(options?: JsonOptions): SyncJsonStore {
+/** Creates a synchronous memory-backed JSON store with the original scalar policy. */
+export function memoryJson(options?: JsonOptions): SyncJsonStoreView {
   return syncJsonView(memoryJsonDriver(options));
 }
 
-export function memoryJsonAsync(options?: JsonOptions): AsyncJsonStore {
+/** Creates an in-memory store immediately. Its operations return promises or async iterables. */
+export function memoryJsonAsync(options?: JsonOptions): AsyncJsonStoreView {
   const driver = memoryJsonDriver(options);
   return asyncJsonView({
     async inspect(path) {
@@ -80,4 +88,18 @@ export function memoryJsonAsync(options?: JsonOptions): AsyncJsonStore {
       return driver.push(path, node);
     },
   });
+}
+
+/** Creates a synchronous memory store that rejects writes blocked by a scalar by default. */
+export function createMemoryJsonStore(
+  options?: JsonStoreOptions,
+): SyncJsonStoreView {
+  return memoryJson(toJsonOptions(options));
+}
+
+/** Creates a memory store with asynchronous operations. The factory itself returns immediately. */
+export function createAsyncMemoryJsonStore(
+  options?: JsonStoreOptions,
+): AsyncJsonStoreView {
+  return memoryJsonAsync(toJsonOptions(options));
 }

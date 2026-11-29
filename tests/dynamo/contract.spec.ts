@@ -1,6 +1,11 @@
 import { DynamoDB, waitUntilTableExists } from '@aws-sdk/client-dynamodb';
 import { randomUUID } from 'node:crypto';
-import { DynamoCommitError, openDynamoJson } from '../../src';
+import {
+  DocumentTooLargeError,
+  DynamoCommitError,
+  openDynamoJson,
+  openOrCreateDynamoDbJsonStore,
+} from '../../src';
 import { jsonContract } from '../contracts/json';
 
 const endpoint = process.env['KVAS_TEST_DYNAMODB_ENDPOINT'];
@@ -41,6 +46,18 @@ jsonContract('DynamoDB', (options) =>
   openDynamoJson(client, table, randomUUID(), options),
 );
 
+test('named DynamoDB factories reject blocking scalars by default', async () => {
+  const store = await openOrCreateDynamoDbJsonStore(client, {
+    tableName: table,
+    documentId: randomUUID(),
+    seedIfMissing: { title: 'keep' },
+  });
+  await expect(
+    store.insertChildWithGeneratedKey(['title'], 'new'),
+  ).rejects.toMatchObject({ reason: 'blocked-by-scalar' });
+  expect(await store.readSnapshot()).toEqual({ title: 'keep' });
+});
+
 test('conditional writes preserve both racing sibling writes and allocate distinct keys', async () => {
   const id = randomUUID();
   const [left, right] = await Promise.all([
@@ -69,7 +86,7 @@ test('an oversized update leaves the previously committed root intact', async ()
     initial: { small: true },
   });
   await expect(store.set(['large'], 'x'.repeat(400 * 1024))).rejects.toThrow(
-    /400 KiB/,
+    DocumentTooLargeError,
   );
   expect(await store.get([])).toEqual({ small: true });
 });

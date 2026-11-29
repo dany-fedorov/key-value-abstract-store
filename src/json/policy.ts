@@ -20,6 +20,7 @@ export function validateJsonPath(path: Path<JsonKey>): void {
       throw new TreePathError(
         path.slice(0, index + 1),
         'Invalid JSON path segment',
+        'invalid-segment',
       );
     }
   }
@@ -30,8 +31,19 @@ export function validateJsonKey(
   key: JsonKey,
   path: Path<JsonKey>,
 ): void {
+  if (typeof key !== 'string' && !isArrayIndex(key)) {
+    throw new TreePathError(
+      path,
+      'Invalid JSON path segment',
+      'invalid-segment',
+    );
+  }
   if (kind.type === 'object' ? typeof key !== 'string' : !isArrayIndex(key)) {
-    throw new TreePathError(path, 'Path segment does not match the container');
+    throw new TreePathError(
+      path,
+      'Path segment does not match the container',
+      'container-mismatch',
+    );
   }
 }
 
@@ -52,7 +64,11 @@ export function jsonKindAfterInsert(
 }
 
 export function rejectBlockingScalar(path: Path<JsonKey>): never {
-  throw new TreePathError(path, 'A scalar blocks the requested write');
+  throw new TreePathError(
+    path,
+    'A scalar blocks the requested write',
+    'blocked-by-scalar',
+  );
 }
 
 export function allocateJsonKey(
@@ -63,7 +79,7 @@ export function allocateJsonKey(
   if (!kind) return 0;
   if (kind.type === 'array') {
     if (kind.length === MAX_ARRAY_LENGTH)
-      throw new TreePathError(path, 'Array length limit reached');
+      throw new TreePathError(path, 'Array length limit reached', 'array-full');
     return kind.length;
   }
   let maximum = BigInt(-1);

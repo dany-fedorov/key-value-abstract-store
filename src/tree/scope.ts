@@ -1,55 +1,117 @@
 import type {
   AsyncAllocatingDriver,
-  AsyncAllocatingTree,
   AsyncReadDriver,
-  AsyncReadTree,
   AsyncWriteDriver,
-  AsyncTree,
-  Input,
-  Path,
+  AsyncReadableTree,
+  AsyncWritableTree,
+  AsyncTreeWithGeneratedKeys,
   SyncAllocatingDriver,
-  SyncAllocatingTree,
   SyncReadDriver,
-  SyncReadTree,
   SyncWriteDriver,
-  SyncTree,
+  SyncReadableTree,
+  SyncWritableTree,
+  SyncTreeWithGeneratedKeys,
+  TreeNodeInput,
+  TreePath,
 } from './types';
 
-export function syncTree<K, L, B>(
-  driver: SyncAllocatingDriver<K, L, B>,
-): SyncAllocatingTree<K, L, B>;
-export function syncTree<K, L, B>(
-  driver: SyncWriteDriver<K, L, B>,
-): SyncTree<K, L, B>;
-export function syncTree<K, L, B>(
-  driver: SyncReadDriver<K, L, B>,
-): SyncReadTree<K, L, B>;
-export function syncTree<K, L, B>(
-  driver: SyncReadDriver<K, L, B>,
-): SyncReadTree<K, L, B> {
-  function view(prefix: Path<K>): SyncReadTree<K, L, B> {
-    const absolute = (path: Path<K>): Path<K> => [...prefix, ...path];
-    const read = {
-      at: (path: Path<K>) => view(absolute(path)),
-      inspect: (path: Path<K>) => driver.inspect(absolute(path)),
-      keys: (path: Path<K>) => driver.keys(absolute(path)),
-    };
-    if (!('set' in driver && 'delete' in driver)) return read;
+function driverCapabilities(driver: {
+  inspect: unknown;
+  keys: unknown;
+  set?: unknown;
+  delete?: unknown;
+  push?: unknown;
+}) {
+  if (
+    !('inspect' in driver) ||
+    typeof driver.inspect !== 'function' ||
+    !('keys' in driver) ||
+    typeof driver.keys !== 'function'
+  ) {
+    throw new TypeError('A KVAS tree driver requires inspect and keys methods');
+  }
+  const hasSet = 'set' in driver;
+  const hasDelete = 'delete' in driver;
+  const hasPush = 'push' in driver;
+  if (
+    (hasSet || hasDelete) &&
+    (!hasSet ||
+      !hasDelete ||
+      typeof driver.set !== 'function' ||
+      typeof driver.delete !== 'function')
+  ) {
+    throw new TypeError(
+      'A writable KVAS tree driver requires both set and delete methods',
+    );
+  }
+  if (hasPush && (!hasSet || typeof driver.push !== 'function')) {
+    throw new TypeError(
+      'A KVAS tree driver with generated keys requires set, delete, and push methods',
+    );
+  }
+  return { writable: hasSet, generatedKeys: hasPush };
+}
 
-    const writer = driver as SyncWriteDriver<K, L, B>;
+/** Wraps an absolute-path synchronous driver in live, relative tree views. */
+export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
+  driver: SyncAllocatingDriver<Key, LeafValue, BranchMetadata>,
+): SyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>;
+export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
+  driver: SyncWriteDriver<Key, LeafValue, BranchMetadata>,
+): SyncWritableTree<Key, LeafValue, BranchMetadata>;
+export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
+  driver: SyncReadDriver<Key, LeafValue, BranchMetadata>,
+): SyncReadableTree<Key, LeafValue, BranchMetadata>;
+export function createSyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
+  driver: SyncReadDriver<Key, LeafValue, BranchMetadata>,
+): SyncReadableTree<Key, LeafValue, BranchMetadata> {
+  const capabilities = driverCapabilities(driver);
+  function view(
+    prefix: TreePath<Key>,
+  ): SyncReadableTree<Key, LeafValue, BranchMetadata> {
+    const absolute = (path: TreePath<Key>): TreePath<Key> => [
+      ...prefix,
+      ...path,
+    ];
+    const viewAt = (path: TreePath<Key>) => view(absolute(path));
+    const inspectNode = (path: TreePath<Key> = []) =>
+      driver.inspect(absolute(path));
+    const childKeys = (path: TreePath<Key> = []) => driver.keys(absolute(path));
+    const read = {
+      viewPath: Object.freeze([...prefix]),
+      viewAt,
+      at: viewAt,
+      inspectNode,
+      inspect: inspectNode,
+      childKeys,
+      keys: childKeys,
+    };
+    if (!capabilities.writable) return read;
+
+    const writer = driver as SyncWriteDriver<Key, LeafValue, BranchMetadata>;
     const write = {
       ...read,
-      set: (path: Path<K>, node: Input<K, L, B>) =>
-        writer.set(absolute(path), node),
-      delete: (path: Path<K>) => writer.delete(absolute(path)),
+      set: (
+        path: TreePath<Key>,
+        node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+      ) => writer.set(absolute(path), node),
+      delete: (path: TreePath<Key>) => writer.delete(absolute(path)),
     };
-    if (!('push' in driver)) return write;
+    if (!capabilities.generatedKeys) return write;
 
-    const allocator = driver as SyncAllocatingDriver<K, L, B>;
+    const allocator = driver as SyncAllocatingDriver<
+      Key,
+      LeafValue,
+      BranchMetadata
+    >;
+    const insertChildWithGeneratedKey = (
+      path: TreePath<Key>,
+      node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+    ) => allocator.push(absolute(path), node);
     const allocate = {
       ...write,
-      push: (path: Path<K>, node: Input<K, L, B>) =>
-        allocator.push(absolute(path), node),
+      insertChildWithGeneratedKey,
+      push: insertChildWithGeneratedKey,
     };
     return allocate;
   }
@@ -57,51 +119,82 @@ export function syncTree<K, L, B>(
   return view([]);
 }
 
-export function asyncTree<K, L, B>(
-  driver: AsyncAllocatingDriver<K, L, B>,
-): AsyncAllocatingTree<K, L, B>;
-export function asyncTree<K, L, B>(
-  driver: AsyncWriteDriver<K, L, B>,
-): AsyncTree<K, L, B>;
-export function asyncTree<K, L, B>(
-  driver: AsyncReadDriver<K, L, B>,
-): AsyncReadTree<K, L, B>;
-export function asyncTree<K, L, B>(
-  driver: AsyncReadDriver<K, L, B>,
-): AsyncReadTree<K, L, B> {
-  function view(prefix: Path<K>): AsyncReadTree<K, L, B> {
-    const absolute = (path: Path<K>): Path<K> => [...prefix, ...path];
-    const read = {
-      at: (path: Path<K>) => view(absolute(path)),
-      inspect: async (path: Path<K>) => driver.inspect(absolute(path)),
-      keys(path: Path<K>): AsyncIterable<K> {
-        const fullPath = absolute(path);
-        return {
-          async *[Symbol.asyncIterator]() {
-            yield* driver.keys(fullPath);
-          },
-        };
-      },
-    };
-    if (!('set' in driver && 'delete' in driver)) return read;
+/** Wraps a driver in live tree views. */
+export const syncTree = createSyncTreeFromDriver;
 
-    const writer = driver as AsyncWriteDriver<K, L, B>;
+/** Wraps an absolute-path asynchronous driver in live, relative tree views. */
+export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
+  driver: AsyncAllocatingDriver<Key, LeafValue, BranchMetadata>,
+): AsyncTreeWithGeneratedKeys<Key, LeafValue, BranchMetadata>;
+export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
+  driver: AsyncWriteDriver<Key, LeafValue, BranchMetadata>,
+): AsyncWritableTree<Key, LeafValue, BranchMetadata>;
+export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
+  driver: AsyncReadDriver<Key, LeafValue, BranchMetadata>,
+): AsyncReadableTree<Key, LeafValue, BranchMetadata>;
+export function createAsyncTreeFromDriver<Key, LeafValue, BranchMetadata>(
+  driver: AsyncReadDriver<Key, LeafValue, BranchMetadata>,
+): AsyncReadableTree<Key, LeafValue, BranchMetadata> {
+  const capabilities = driverCapabilities(driver);
+  function view(
+    prefix: TreePath<Key>,
+  ): AsyncReadableTree<Key, LeafValue, BranchMetadata> {
+    const absolute = (path: TreePath<Key>): TreePath<Key> => [
+      ...prefix,
+      ...path,
+    ];
+    const viewAt = (path: TreePath<Key>) => view(absolute(path));
+    const inspectNode = async (path: TreePath<Key> = []) =>
+      driver.inspect(absolute(path));
+    const childKeys = (path: TreePath<Key> = []): AsyncIterable<Key> => {
+      const fullPath = absolute(path);
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield* driver.keys(fullPath);
+        },
+      };
+    };
+    const read = {
+      viewPath: Object.freeze([...prefix]),
+      viewAt,
+      at: viewAt,
+      inspectNode,
+      inspect: inspectNode,
+      childKeys,
+      keys: childKeys,
+    };
+    if (!capabilities.writable) return read;
+
+    const writer = driver as AsyncWriteDriver<Key, LeafValue, BranchMetadata>;
     const write = {
       ...read,
-      set: async (path: Path<K>, node: Input<K, L, B>) =>
-        writer.set(absolute(path), node),
-      delete: async (path: Path<K>) => writer.delete(absolute(path)),
+      set: async (
+        path: TreePath<Key>,
+        node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+      ) => writer.set(absolute(path), node),
+      delete: async (path: TreePath<Key>) => writer.delete(absolute(path)),
     };
-    if (!('push' in driver)) return write;
+    if (!capabilities.generatedKeys) return write;
 
-    const allocator = driver as AsyncAllocatingDriver<K, L, B>;
+    const allocator = driver as AsyncAllocatingDriver<
+      Key,
+      LeafValue,
+      BranchMetadata
+    >;
+    const insertChildWithGeneratedKey = async (
+      path: TreePath<Key>,
+      node: TreeNodeInput<Key, LeafValue, BranchMetadata>,
+    ) => allocator.push(absolute(path), node);
     const allocate = {
       ...write,
-      push: async (path: Path<K>, node: Input<K, L, B>) =>
-        allocator.push(absolute(path), node),
+      insertChildWithGeneratedKey,
+      push: insertChildWithGeneratedKey,
     };
     return allocate;
   }
 
   return view([]);
 }
+
+/** Wraps a driver in live tree views. */
+export const asyncTree = createAsyncTreeFromDriver;

@@ -1,7 +1,11 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openSqliteJson } from '../../src';
+import {
+  asAsyncJsonStore,
+  openOrCreateSqliteJsonStore,
+  openSqliteJson,
+} from '../../src';
 import type { SqliteDatabase } from '../../src';
 import { jsonContract } from '../contracts/json';
 
@@ -30,6 +34,21 @@ afterEach(() => {
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 jsonContract('SQLite', (options) => openSqliteJson(connect(), 'test', options));
+
+test('named SQLite factories select the requested document and reject blocking scalars by default', async () => {
+  const db = connect();
+  const store = openOrCreateSqliteJsonStore(db, {
+    documentId: 'settings',
+    seedIfMissing: { theme: 'dark' },
+  });
+  const other = openOrCreateSqliteJsonStore(db, { documentId: 'other' });
+  const asyncView = asAsyncJsonStore(store);
+  await expect(asyncView.set(['theme', 'shade'], 'blue')).rejects.toMatchObject(
+    { reason: 'blocked-by-scalar' },
+  );
+  expect(await asyncView.readSnapshot()).toEqual({ theme: 'dark' });
+  expect(other.readSnapshot()).toEqual({});
+});
 
 test('two independent connections observe committed changes and keep other roots isolated', () => {
   const filename = join(directory, 'shared.db');

@@ -1,3 +1,4 @@
+import { KvasError } from '../core/kvas-errors';
 import { randomUUID } from 'node:crypto';
 import {
   lstat,
@@ -18,19 +19,34 @@ import {
   seedSnapshot,
 } from '../json/snapshot';
 import type { SnapshotChange } from '../json/snapshot';
-import type { AsyncJsonStore } from '../json/store';
-import type { JsonOptions } from '../json/types';
+import type { AsyncJsonStoreView } from '../json/store';
+import { toJsonOptions } from '../json/types';
+import type { JsonOptions, JsonStoreOptions } from '../json/types';
+import {
+  CommitOutcomeUnknownError,
+  DocumentMissingError,
+  StoreFormatError,
+} from '../tree/errors';
 
 export interface FileJsonOptions extends JsonOptions {
-  lockTimeoutMs?: number;
+  lockTimeoutMs?: number | undefined;
 }
 
-export class FileCommitError extends Error {
-  constructor(readonly cause: unknown) {
+export class FileCommitError extends CommitOutcomeUnknownError {
+  constructor(cause: unknown) {
     super(
+      cause,
       'The KVAS file update may have committed. Read the store before retrying.',
     );
     this.name = 'FileCommitError';
+  }
+}
+
+/** Another writer held the file lock beyond the requested timeout. */
+export class FileLockTimeoutError extends KvasError {
+  constructor(readonly lockPath: string) {
+    super(`Timed out acquiring KVAS file lock at ${lockPath}`);
+    this.name = 'FileLockTimeoutError';
   }
 }
 
@@ -51,8 +67,7 @@ async function withLock<T>(
     } catch (error) {
       if (!hasCode(error, 'EEXIST')) throw error;
       const remaining = expires - performance.now();
-      if (remaining <= 0)
-        throw new Error(`Timed out acquiring KVAS file lock at ${path}`);
+      if (remaining <= 0) throw new FileLockTimeoutError(path);
       await setTimeout(Math.min(remaining, 10));
     }
   }
@@ -104,7 +119,7 @@ async function replaceFile(path: string, snapshot: string): Promise<void> {
 export async function openFileJson(
   filename: string,
   options?: FileJsonOptions,
-): Promise<AsyncJsonStore> {
+): Promise<AsyncJsonStoreView> {
   const timeout = options?.lockTimeoutMs ?? 5000;
   if (!Number.isFinite(timeout) || timeout < 0)
     throw new RangeError('lockTimeoutMs must be a nonnegative finite number');
@@ -116,7 +131,7 @@ export async function openFileJson(
   async function readIfPresent() {
     try {
       if (!(await lstat(path)).isFile())
-        throw new Error('KVAS snapshot path must be a regular file');
+        throw new StoreFormatError('KVAS snapshot path must be a regular file');
       return await readFile(path, 'utf8');
     } catch (error) {
       if (hasCode(error, 'ENOENT')) return undefined;
@@ -126,7 +141,7 @@ export async function openFileJson(
   async function read() {
     const snapshot = await readIfPresent();
     if (snapshot === undefined)
-      throw new Error('KVAS snapshot file no longer exists');
+      throw new DocumentMissingError('KVAS snapshot file no longer exists');
     return snapshot;
   }
 
@@ -151,4 +166,20 @@ export async function openFileJson(
       }),
     onScalar,
   );
+}
+
+export interface FileJsonStoreOptions extends JsonStoreOptions {
+  /** Maximum time to wait for another writer, in milliseconds. Defaults to 5000. */
+  lockTimeoutMs?: number | undefined;
+}
+
+/** Opens or creates a KVAS snapshot file in an existing directory. Ordinary JSON files are not snapshots. */
+export async function openOrCreateFileJsonStore(
+  filePath: string,
+  options?: FileJsonStoreOptions,
+): Promise<AsyncJsonStoreView> {
+  const settings = Object.assign(toJsonOptions(options), {
+    lockTimeoutMs: options?.lockTimeoutMs,
+  });
+  return openFileJson(filePath, settings);
 }

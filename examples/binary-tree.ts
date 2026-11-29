@@ -1,12 +1,12 @@
-import type { AsyncReadTree } from '../src';
+import type { AsyncReadableTree } from '../src';
 
 export async function readLogo(
-  tree: AsyncReadTree<string, Uint8Array, 'directory'>,
+  tree: AsyncReadableTree<string, Uint8Array, 'directory'>,
 ) {
-  const assets = tree.at(['assets']);
+  const assets = tree.viewAt(['assets']);
   const names: string[] = [];
-  for await (const name of assets.keys([])) names.push(name);
-  const logo = await assets.inspect(['logo']);
+  for await (const name of assets.childKeys()) names.push(name);
+  const logo = await assets.inspectNode(['logo']);
   if (logo.kind !== 'leaf') throw new Error('Missing logo');
   return { names, logo: logo.value };
 }

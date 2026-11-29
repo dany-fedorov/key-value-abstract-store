@@ -8,7 +8,7 @@ import {
 } from '../json/policy';
 import type { AsyncJsonDriver } from '../json/store';
 import type { JsonKey, JsonOptions } from '../json/types';
-import { RootMutationError } from '../tree/errors';
+import { DocumentMissingError, RootReplacementError } from '../tree/errors';
 import { branch } from '../tree/types';
 import type { Path } from '../tree/types';
 import {
@@ -42,7 +42,9 @@ export function postgresWriter(
           [rootId],
         );
         if (!lock.rows.length)
-          throw new Error('KVAS PostgreSQL root no longer exists');
+          throw new DocumentMissingError(
+            'KVAS PostgreSQL root no longer exists',
+          );
         return operation(client);
       },
       true,
@@ -114,7 +116,7 @@ export function postgresWriter(
 
   return {
     async set(path, input) {
-      if (!path.length) throw new RootMutationError();
+      if (!path.length) throw new RootReplacementError();
       const node = normalizeJsonNode(input);
       await write(async (client) => {
         const key = path[path.length - 1] as JsonKey;

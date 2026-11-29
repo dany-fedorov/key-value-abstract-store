@@ -5,24 +5,26 @@ import type {
   JsonBranch,
   JsonKey,
   JsonNode,
+  JsonPath,
   JsonPrimitive,
   JsonValue,
 } from './types';
 
-function scalar(value: unknown): JsonPrimitive {
+function scalar(value: unknown, path: JsonPath): JsonPrimitive {
   if (value === null || typeof value === 'string' || typeof value === 'boolean')
     return value;
   if (typeof value === 'number' && Number.isFinite(value))
     return value === 0 ? 0 : value;
-  throw new InvalidNodeError('Expected a JSON scalar');
+  throw new InvalidNodeError('Expected a JSON scalar', path);
 }
 
 export function encodeJson(value: unknown): JsonNode {
   const ancestors = new Set<object>();
-  function visit(current: unknown): JsonNode {
-    if (!current || typeof current !== 'object') return leaf(scalar(current));
+  function visit(current: unknown, path: JsonPath): JsonNode {
+    if (!current || typeof current !== 'object')
+      return leaf(scalar(current, path));
     if (ancestors.has(current))
-      throw new InvalidNodeError('A JSON value cannot contain itself');
+      throw new InvalidNodeError('A JSON value cannot contain itself', path);
     ancestors.add(current);
     let result: JsonNode;
     if (Array.isArray(current)) {
@@ -31,23 +33,26 @@ export function encodeJson(value: unknown): JsonNode {
       for (const key of Object.getOwnPropertyNames(current)) {
         const index = Number(key);
         if (isArrayIndex(index) && String(index) === key)
-          entries.push([index, visit(current[index])]);
+          entries.push([index, visit(current[index], [...path, index])]);
       }
       result = branch({ type: 'array', length }, entries);
     } else {
       const prototype = Object.getPrototypeOf(current);
       if (prototype !== Object.prototype && prototype !== null) {
-        throw new InvalidNodeError('Expected a plain JSON object');
+        throw new InvalidNodeError('Expected a plain JSON object', path);
       }
       result = branch(
         { type: 'object' },
-        Object.entries(current).map(([key, child]) => [key, visit(child)]),
+        Object.entries(current).map(([key, child]) => [
+          key,
+          visit(child, [...path, key]),
+        ]),
       );
     }
     ancestors.delete(current);
     return result;
   }
-  return visit(value);
+  return visit(value, []);
 }
 
 export function decodeJson(node: JsonNode): JsonValue {
@@ -65,13 +70,13 @@ export function decodeJson(node: JsonNode): JsonValue {
 
 export function normalizeJsonNode(node: JsonNode): JsonNode {
   const ancestors = new Set<JsonNode>();
-  function visit(current: JsonNode): JsonNode {
-    if (current?.kind === 'leaf') return leaf(scalar(current.value));
+  function visit(current: JsonNode, path: JsonPath): JsonNode {
+    if (current?.kind === 'leaf') return leaf(scalar(current.value, path));
     if (current?.kind !== 'branch' || !Array.isArray(current.entries)) {
-      throw new InvalidNodeError('Expected a tree branch or leaf');
+      throw new InvalidNodeError('Expected a tree branch or leaf', path);
     }
     if (ancestors.has(current))
-      throw new InvalidNodeError('A JSON branch cannot contain itself');
+      throw new InvalidNodeError('A JSON branch cannot contain itself', path);
     const kind = current.branchKind;
     let copy: JsonBranch;
     if (kind?.type === 'object') copy = { type: 'object' };
@@ -83,13 +88,13 @@ export function normalizeJsonNode(node: JsonNode): JsonNode {
     ) {
       copy = { type: 'array', length: kind.length === 0 ? 0 : kind.length };
     } else {
-      throw new InvalidNodeError('Invalid JSON branch kind');
+      throw new InvalidNodeError('Invalid JSON branch kind', path);
     }
     ancestors.add(current);
     const seen = new Set<JsonKey>();
     const entries = Array.from(current.entries, (entry) => {
       if (!Array.isArray(entry) || entry.length !== 2)
-        throw new InvalidNodeError('Invalid branch entry');
+        throw new InvalidNodeError('Invalid branch entry', path);
       const [key, child] = entry;
       if (
         copy.type === 'object'
@@ -98,14 +103,16 @@ export function normalizeJsonNode(node: JsonNode): JsonNode {
       ) {
         throw new InvalidNodeError(
           'Branch key does not match its kind or length',
+          [...path, key],
         );
       }
-      if (seen.has(key)) throw new InvalidNodeError('Duplicate branch key');
+      if (seen.has(key))
+        throw new InvalidNodeError('Duplicate branch key', [...path, key]);
       seen.add(key);
-      return [key === 0 ? 0 : key, visit(child)] as const;
+      return [key === 0 ? 0 : key, visit(child, [...path, key])] as const;
     });
     ancestors.delete(current);
     return branch(copy, entries);
   }
-  return visit(node);
+  return visit(node, []);
 }

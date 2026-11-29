@@ -1,3 +1,5 @@
+import { CommitOutcomeUnknownError } from '../tree/errors';
+
 export interface PostgresClient {
   query(
     text: string,
@@ -10,9 +12,10 @@ export interface PostgresPool {
   connect(): Promise<PostgresClient>;
 }
 
-export class PostgresCommitError extends Error {
-  constructor(readonly cause: unknown) {
+export class PostgresCommitError extends CommitOutcomeUnknownError {
+  constructor(cause: unknown) {
     super(
+      cause,
       'PostgreSQL commit outcome is unknown. Read the store before retrying.',
     );
     this.name = 'PostgresCommitError';

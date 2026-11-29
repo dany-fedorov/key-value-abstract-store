@@ -1,5 +1,13 @@
 import { KvasInMemoryJsonDataSource } from '@in-memory-json/kvas-in-memory-json-data-source';
 
+it('does not overwrite an existing double-digit array index', () => {
+  const store = KvasInMemoryJsonDataSource.createSyncDataSource();
+  store.setJSO(['items', 9], 'nine');
+  store.setJSO(['items', 10], 'ten');
+  expect(store.push(['items'], 'new').key).toBe(11);
+  expect(store.getJSO(['items', 10]).prop.value).toBe('ten');
+});
+
 it('should push to object selecting key automatically', () => {
   const ds = KvasInMemoryJsonDataSource.createSyncDataSource();
   const path = ['b', 'c'];

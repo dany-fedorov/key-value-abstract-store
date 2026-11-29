@@ -1,7 +1,7 @@
 import { validateJsonKey, validateJsonPath } from '../json/policy';
 import type { AsyncJsonDriver } from '../json/store';
 import type { JsonKey, JsonNode, JsonPrimitive } from '../json/types';
-import { TreePathError } from '../tree/errors';
+import { StoreFormatError, TreePathError } from '../tree/errors';
 import { branch, leaf } from '../tree/types';
 import type { Path } from '../tree/types';
 import {
@@ -35,7 +35,8 @@ export async function lookup(
 }
 
 function value(row: NodeRow): JsonPrimitive {
-  if (row.payload === null) throw new Error('KVAS leaf has no payload');
+  if (row.payload === null)
+    throw new StoreFormatError('KVAS leaf has no payload');
   return JSON.parse(row.payload) as JsonPrimitive;
 }
 
@@ -60,7 +61,7 @@ async function subtree(
   const children = new Map<string, NodeRow[]>();
   for (const row of result.rows as unknown as NodeRow[]) {
     if (row.parent_id === null)
-      throw new Error('KVAS subtree contains an invalid child');
+      throw new StoreFormatError('KVAS subtree contains an invalid child');
     const group = children.get(row.parent_id);
     if (group) group.push(row);
     else children.set(row.parent_id, [row]);
@@ -104,7 +105,11 @@ export function postgresReader(
         const row = await lookup(client, rootId, path);
         if (!row) return;
         if (row.tag === 'leaf')
-          throw new TreePathError(path, 'Cannot enumerate a leaf');
+          throw new TreePathError(
+            path,
+            'Cannot enumerate a leaf',
+            'not-a-branch',
+          );
         let cursor = '0';
         while (true) {
           const { rows } = await client.query(

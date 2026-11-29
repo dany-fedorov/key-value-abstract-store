@@ -1,9 +1,17 @@
-import { InvalidNodeError, RootMutationError } from '../tree/errors';
+import {
+  InvalidNodeError,
+  RootReplacementError,
+  StoreFormatError,
+} from '../tree/errors';
 import type { Path } from '../tree/types';
 import { encodeJson, normalizeJsonNode } from './codec';
 import { memoryJsonDriver } from './memory';
 import { asyncJsonView, syncJsonView } from './store';
-import type { AsyncJsonStore, SyncJsonDriver, SyncJsonStore } from './store';
+import type {
+  AsyncJsonStoreView,
+  SyncJsonDriver,
+  SyncJsonStoreView,
+} from './store';
 import type { JsonKey, JsonNode, JsonOptions } from './types';
 
 export function seedSnapshot(options?: JsonOptions): string {
@@ -21,8 +29,8 @@ export function loadSnapshot(
   let envelope: unknown;
   try {
     envelope = JSON.parse(snapshot);
-  } catch {
-    throw new InvalidNodeError('Invalid JSON store snapshot');
+  } catch (error) {
+    throw new StoreFormatError('Invalid JSON store snapshot', error);
   }
   if (
     !Array.isArray(envelope) ||
@@ -30,12 +38,17 @@ export function loadSnapshot(
     envelope[0] !== 1 ||
     envelope[1]?.kind !== 'branch'
   ) {
-    throw new InvalidNodeError('Invalid or unsupported JSON store snapshot');
+    throw new StoreFormatError('Invalid or unsupported JSON store snapshot');
   }
-  return memoryJsonDriver(
-    onScalar === undefined ? {} : { onScalar },
-    envelope[1] as JsonNode,
-  );
+  try {
+    return memoryJsonDriver(
+      onScalar === undefined ? {} : { onScalar },
+      envelope[1] as JsonNode,
+    );
+  } catch (error) {
+    if (!(error instanceof InvalidNodeError)) throw error;
+    throw new StoreFormatError('Invalid JSON store snapshot contents', error);
+  }
 }
 
 export interface SnapshotChange<T> {
@@ -53,7 +66,7 @@ export function syncSnapshotJson(
   read: () => string,
   update: <T>(edit: Edit<T>) => T,
   onScalar?: JsonOptions['onScalar'],
-): SyncJsonStore {
+): SyncJsonStoreView {
   const view = () => loadSnapshot(read(), onScalar);
   const edits = snapshotEdits(onScalar);
   return syncJsonView({
@@ -70,7 +83,7 @@ export function asyncSnapshotJson(
   read: () => Promise<string>,
   update: <T>(edit: Edit<T>) => Promise<T>,
   onScalar?: JsonOptions['onScalar'],
-): AsyncJsonStore {
+): AsyncJsonStoreView {
   const view = async () => loadSnapshot(await read(), onScalar);
   const edits = snapshotEdits(onScalar);
   return asyncJsonView({
@@ -98,7 +111,7 @@ export function asyncSnapshotJson(
 function snapshotEdits(onScalar: JsonOptions['onScalar']) {
   return {
     set(path: Path<JsonKey>, node: JsonNode): Edit<void> {
-      if (!path.length) throw new RootMutationError();
+      if (!path.length) throw new RootReplacementError();
       const input = normalizeJsonNode(node);
       return (current) => {
         const driver = loadSnapshot(current, onScalar);

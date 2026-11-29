@@ -1,10 +1,33 @@
-import { InvalidNodeError, RootMutationError, TreePathError } from './errors';
+import {
+  InvalidNodeError,
+  RootReplacementError,
+  TreePathError,
+} from './errors';
 import { asyncTree, syncTree } from './scope';
-import type { AsyncTree, Input, Inspection, Path, SyncTree } from './types';
+import type {
+  AsyncWritableTree,
+  Input,
+  Inspection,
+  Path,
+  SyncWritableTree,
+  TreePath,
+} from './types';
 
 export interface MemoryTreeOptions<K, B> {
   rootKind: B;
   parentKind(path: Path<K>, nextKey: K): B;
+}
+
+/** Controls the metadata and blocking-leaf behavior of a generic memory tree. */
+export interface MemoryTreeCreationOptions<Key, BranchMetadata> {
+  rootBranchMetadata: BranchMetadata;
+  /** Metadata for an implicit branch at an absolute parent path. */
+  metadataForImplicitBranch(context: {
+    parentPath: TreePath<Key>;
+    childKey: Key;
+  }): BranchMetadata;
+  /** Defaults to rejecting a write that would replace a blocking leaf. */
+  whenLeafBlocksWrite?: 'reject' | 'replace' | undefined;
 }
 
 interface MemoryPolicy<K, L, B> extends MemoryTreeOptions<K, B> {
@@ -110,7 +133,7 @@ export function createMemoryDriver<K, L, B>(
     }
 
     const updated = update(root, 0);
-    if (!updated) throw new RootMutationError();
+    if (!updated) throw new RootReplacementError();
     root = updated;
   }
 
@@ -125,7 +148,11 @@ export function createMemoryDriver<K, L, B>(
       const node = find(path);
       if (!node) return [];
       if (node.kind === 'leaf')
-        throw new TreePathError(path, 'Cannot enumerate a leaf');
+        throw new TreePathError(
+          path,
+          'Cannot enumerate a leaf',
+          'not-a-branch',
+        );
       return node.children.keys();
     },
     readSubtree(path: Path<K>): Input<K, L, B> | undefined {
@@ -133,7 +160,7 @@ export function createMemoryDriver<K, L, B>(
       return node && toInput(node);
     },
     set(path: Path<K>, input: Input<K, L, B>): void {
-      if (!path.length) throw new RootMutationError();
+      if (!path.length) throw new RootReplacementError();
       replace(path, prepare(input));
     },
     delete(path: Path<K>): boolean {
@@ -143,7 +170,11 @@ export function createMemoryDriver<K, L, B>(
     },
     push(path: Path<K>, input: Input<K, L, B>): K {
       if (!policy.allocate)
-        throw new TreePathError(path, 'Key allocation is unavailable');
+        throw new TreePathError(
+          path,
+          'Key allocation is unavailable',
+          'key-allocation-unavailable',
+        );
       const current = find(path);
       if (current?.kind === 'leaf') policy.onBlocked?.(path);
       const parent = current?.kind === 'branch' ? current : undefined;
@@ -160,7 +191,13 @@ export function createMemoryDriver<K, L, B>(
 
 export function memoryTree<K, L, B>(
   options: MemoryTreeOptions<K, B>,
-): SyncTree<K, L, B> {
+): SyncWritableTree<K, L, B> {
+  return syncMemoryTree<K, L, B>(options);
+}
+
+function syncMemoryTree<K, L, B>(
+  options: MemoryPolicy<K, L, B>,
+): SyncWritableTree<K, L, B> {
   const {
     inspect,
     keys,
@@ -172,7 +209,13 @@ export function memoryTree<K, L, B>(
 
 export function memoryTreeAsync<K, L, B>(
   options: MemoryTreeOptions<K, B>,
-): AsyncTree<K, L, B> {
+): AsyncWritableTree<K, L, B> {
+  return asyncMemoryTree<K, L, B>(options);
+}
+
+function asyncMemoryTree<K, L, B>(
+  options: MemoryPolicy<K, L, B>,
+): AsyncWritableTree<K, L, B> {
   const driver = createMemoryDriver<K, L, B>(options);
   return asyncTree({
     async inspect(path) {
@@ -188,4 +231,47 @@ export function memoryTreeAsync<K, L, B>(
       return driver.delete(path);
     },
   });
+}
+
+function memoryTreePolicy<Key, LeafValue, BranchMetadata>(
+  options: MemoryTreeCreationOptions<Key, BranchMetadata>,
+): MemoryPolicy<Key, LeafValue, BranchMetadata> {
+  if (
+    options.whenLeafBlocksWrite !== undefined &&
+    options.whenLeafBlocksWrite !== 'replace' &&
+    options.whenLeafBlocksWrite !== 'reject'
+  ) {
+    throw new RangeError('whenLeafBlocksWrite must be reject or replace');
+  }
+  return {
+    rootKind: options.rootBranchMetadata,
+    parentKind(parentPath, childKey) {
+      return options.metadataForImplicitBranch({ parentPath, childKey });
+    },
+    ...(options.whenLeafBlocksWrite === 'replace'
+      ? {}
+      : {
+          onBlocked(path: TreePath<Key>): never {
+            throw new TreePathError(
+              path,
+              'A leaf blocks the requested write',
+              'blocked-by-leaf',
+            );
+          },
+        }),
+  };
+}
+
+/** Creates a synchronous generic memory tree. The tree retains opaque leaf values by reference. */
+export function createMemoryTree<Key, LeafValue, BranchMetadata>(
+  options: MemoryTreeCreationOptions<Key, BranchMetadata>,
+): SyncWritableTree<Key, LeafValue, BranchMetadata> {
+  return syncMemoryTree(memoryTreePolicy(options));
+}
+
+/** Creates a generic memory tree immediately. Its operations are asynchronous. */
+export function createAsyncMemoryTree<Key, LeafValue, BranchMetadata>(
+  options: MemoryTreeCreationOptions<Key, BranchMetadata>,
+): AsyncWritableTree<Key, LeafValue, BranchMetadata> {
+  return asyncMemoryTree(memoryTreePolicy(options));
 }

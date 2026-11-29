@@ -1,7 +1,10 @@
+import { DocumentMissingError } from '../tree/errors';
+import { KvasError } from '../core/kvas-errors';
 import { loadSnapshot, seedSnapshot, syncSnapshotJson } from '../json/snapshot';
 import type { SnapshotChange } from '../json/snapshot';
-import type { SyncJsonStore } from '../json/store';
-import type { JsonOptions } from '../json/types';
+import type { SyncJsonStoreView } from '../json/store';
+import { toJsonOptions } from '../json/types';
+import type { JsonOptions, JsonStoreOptions } from '../json/types';
 
 /** The synchronous subset supported by Node's DatabaseSync and better-sqlite3. */
 export interface SqliteDatabase {
@@ -35,7 +38,7 @@ export function openSqliteJson(
   db: SqliteDatabase,
   rootId: string,
   options?: JsonOptions,
-): SyncJsonStore {
+): SyncJsonStoreView {
   const key = JSON.stringify(rootId);
   const onScalar = options?.onScalar;
   db.exec(`CREATE TABLE IF NOT EXISTS kvas_json_roots (
@@ -54,7 +57,8 @@ export function openSqliteJson(
   const find = () => select.get(key) as { snapshot: string } | undefined;
   const read = (): string => {
     const row = find();
-    if (!row) throw new Error('KVAS SQLite root no longer exists');
+    if (!row)
+      throw new DocumentMissingError('KVAS SQLite root no longer exists');
     return row.snapshot;
   };
 
@@ -63,7 +67,7 @@ export function openSqliteJson(
     if (existing) {
       loadSnapshot(existing.snapshot, onScalar);
     } else if (Number(insert.run(key, seedSnapshot(options)).changes) !== 1) {
-      throw new Error('KVAS SQLite root creation affected no rows');
+      throw new KvasError('KVAS SQLite root creation affected no rows');
     }
   });
 
@@ -76,10 +80,23 @@ export function openSqliteJson(
           snapshot !== undefined &&
           Number(replace.run(snapshot, key).changes) !== 1
         ) {
-          throw new Error('KVAS SQLite write affected no rows');
+          throw new KvasError('KVAS SQLite write affected no rows');
         }
         return result;
       }),
     onScalar,
   );
+}
+
+export interface SqliteJsonStoreOptions extends JsonStoreOptions {
+  /** Document identifier within the supplied SQLite database. */
+  documentId: string;
+}
+
+/** Opens or creates a document and provisions its table. The caller owns the connection. */
+export function openOrCreateSqliteJsonStore(
+  db: SqliteDatabase,
+  options: SqliteJsonStoreOptions,
+): SyncJsonStoreView {
+  return openSqliteJson(db, options.documentId, toJsonOptions(options));
 }
