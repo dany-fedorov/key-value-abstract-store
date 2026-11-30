@@ -1,6 +1,6 @@
 {
   "name": "key-value-abstract-store",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Scoped TypeScript trees and portable nested JSON storage.",
   "private": true,
   "main": "./dist/index.js",
