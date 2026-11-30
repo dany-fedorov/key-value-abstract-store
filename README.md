@@ -1,8 +1,16 @@
 # KVAS
 
-**Write to a nested path. Choose where the data lives.**
+**Set a nested JSON value in one call. KVAS creates the missing parents.**
 
-KVAS gives TypeScript applications one API for nested objects and arrays in memory, a local file, SQLite, PostgreSQL, or DynamoDB. Set a value deep in a tree and KVAS creates the missing parents. Use the same application code with an in-memory store in tests and a persistent store in production. For data beyond JSON, the generic tree API supports your own keys, branch types, and leaf values.
+```ts
+import { createAsyncMemoryJsonStore } from 'key-value-abstract-store';
+
+const store = createAsyncMemoryJsonStore();
+await store.set(['users', 'ada', 'theme'], 'dark');
+console.log(await store.readSnapshot(['users', 'ada'])); // { theme: 'dark' }
+```
+
+Use the same async TypeScript API with memory in tests and a file, SQLite, PostgreSQL, or DynamoDB in production. The generic tree API supports your own keys, branch metadata, and leaf values. [Generic trees and custom drivers](#generic-trees-and-custom-drivers)
 
 ```sh
 npm install key-value-abstract-store
@@ -10,7 +18,7 @@ npm install key-value-abstract-store
 
 ## Examples
 
-### Write to a nested path
+### Scope a view and append an item
 
 ```ts
 import { createMemoryJsonStore } from 'key-value-abstract-store';
