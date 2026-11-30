@@ -4,8 +4,8 @@ import { openOrCreatePostgresJsonStore } from '../../src/postgres/adapter';
 import {
   installPostgresJsSchema,
   openPostgresJsNodeRows,
-} from '../../src/implementations/postgres/postgresjs';
-import type { PostgresJsSql } from '../../src/implementations/postgres/postgresjs';
+} from '../../src/implementations/postgres_postgresjs_row-per-node';
+import type { PostgresJsSql } from '../../src/implementations/postgres_postgresjs_row-per-node';
 import { jsonContract } from '../contracts/json';
 import { postgresFixture } from './fixture';
 

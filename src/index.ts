@@ -60,17 +60,17 @@ export {
   createAsyncMemoryTree,
   memoryTree,
   memoryTreeAsync,
-} from './implementations/memory/tree';
+} from './implementations/memory_js_map-per-branch/tree';
 export type {
   MemoryTreeCreationOptions,
   MemoryTreeOptions,
-} from './implementations/memory/tree';
+} from './implementations/memory_js_map-per-branch/tree';
 export {
   createMemoryJsonStore,
   createAsyncMemoryJsonStore,
   memoryJson,
   memoryJsonAsync,
-} from './implementations/memory/json';
+} from './implementations/memory_js_map-per-branch/json';
 export type {
   SyncJsonStore,
   AsyncJsonStore,
@@ -98,8 +98,8 @@ export type {
 export {
   openOrCreatePostgresJsonStore,
   openPostgresJson,
-} from './implementations/postgres/adapter';
-export type { PostgresJsonStoreOptions } from './implementations/postgres/adapter';
+} from './implementations/postgres_pg_row-per-node';
+export type { PostgresJsonStoreOptions } from './implementations/postgres_pg_row-per-node';
 export { installPostgresSchema } from './implementations/postgres/schema';
 export { PostgresCommitError } from './implementations/postgres/session';
 export type {
@@ -109,23 +109,23 @@ export type {
 export {
   openOrCreateSqliteJsonStore,
   openSqliteJson,
-} from './implementations/sqlite/adapter';
+} from './implementations/sqlite_node-sqlite_whole-tree-as-json-text';
 export type {
   SqliteDatabase,
   SqliteJsonStoreOptions,
-} from './implementations/sqlite/adapter';
+} from './implementations/sqlite_node-sqlite_whole-tree-as-json-text';
 export {
   openOrCreateFileJsonStore,
   openFileJson,
-} from './implementations/file/adapter';
+} from './implementations/file_node-fs_whole-tree-as-json-text';
 export type {
   FileJsonOptions,
   FileJsonStoreOptions,
-} from './implementations/file/adapter';
+} from './implementations/file_node-fs_whole-tree-as-json-text';
 export {
   openDynamoJson,
   openOrCreateDynamoDbJsonStore,
-} from './implementations/dynamo/adapter';
+} from './implementations/dynamodb_aws-sdk_whole-tree-as-json-text';
 export {
   FileCommitError,
   FileLockTimeoutError,
@@ -137,7 +137,7 @@ export type {
   DynamoJsonClient,
   DynamoJsonOptions,
   DynamoDbJsonStoreOptions,
-} from './implementations/dynamo/adapter';
+} from './implementations/dynamodb_aws-sdk_whole-tree-as-json-text';
 export { defineStorageAdapter } from './storage-adapter';
 export type { StorageAdapter } from './storage-adapter';
 export { storageAdapters } from './implementations/catalog';
@@ -160,17 +160,17 @@ export type {
 export {
   installPostgresJsonbSchema,
   openPostgresJsonbDocument,
-} from './implementations/postgres/jsonb-document';
+} from './implementations/postgres_pg_document-in-jsonb-column';
 export {
   openPostgresJsNodeRows,
   installPostgresJsSchema,
-} from './implementations/postgres/postgresjs';
-export type { PostgresJsSql } from './implementations/postgres/postgresjs';
-export { openPostgresMappedColumns } from './implementations/postgres/mapped-columns';
+} from './implementations/postgres_postgresjs_row-per-node';
+export type { PostgresJsSql } from './implementations/postgres_postgresjs_row-per-node';
+export { openPostgresMappedColumns } from './implementations/postgres_pg_paths-mapped-to-columns';
 export type {
   PostgresMappedScalar,
   PostgresColumnMapping,
   PostgresMappedColumnsOptions,
   PostgresColumnUpdate,
   PostgresMappedColumns,
-} from './implementations/postgres/mapped-columns';
+} from './implementations/postgres_pg_paths-mapped-to-columns';

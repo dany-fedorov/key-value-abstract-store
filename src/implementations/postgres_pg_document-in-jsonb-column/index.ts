@@ -5,12 +5,16 @@ import type { SnapshotChange } from '../whole-tree-as-json-text';
 import type { AsyncJsonStoreView } from '../../json/store';
 import { toJsonOptions } from '../../json/types';
 import { DocumentMissingError } from '../../tree/errors';
-import { encodeRootId } from './adapter';
-import type { PostgresJsonStoreOptions } from './adapter';
-import { postgresSettings, withDocumentAdmission } from './admission';
-import { fromJsonbColumns, toJsonbColumns } from './jsonb-document-codec';
-import { READ_SNAPSHOT, transaction, WRITE_TRANSACTION } from './session';
-import type { PostgresClient, PostgresPool } from './session';
+import { encodeRootId } from '../postgres_pg_row-per-node';
+import type { PostgresJsonStoreOptions } from '../postgres_pg_row-per-node';
+import { postgresSettings, withDocumentAdmission } from '../postgres/admission';
+import { fromJsonbColumns, toJsonbColumns } from './codec';
+import {
+  READ_SNAPSHOT,
+  transaction,
+  WRITE_TRANSACTION,
+} from '../postgres/session';
+import type { PostgresClient, PostgresPool } from '../postgres/session';
 
 /** Creates the table used by openPostgresJsonbDocument. Safe to run repeatedly. */
 export async function installPostgresJsonbSchema(

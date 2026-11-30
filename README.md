@@ -117,7 +117,7 @@ In a multi-tenant service, authorize the selected document ID against the authen
 
 #### Select a storage adapter
 
-Choose the adapter when opening the store. Pass the returned JSON or tree view to application code. Each adapter declares its `backend`, `client`, and `format`. Its catalog ID joins those names with underscores.
+Choose the adapter when opening the store. Pass the returned JSON or tree view to application code. Each adapter declares its `backend`, `client`, and `format`. Its catalog ID joins those names with underscores and matches its directory under `src/implementations/`.
 
 | Adapter ID | What you will find in storage |
 | --- | --- |

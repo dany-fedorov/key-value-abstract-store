@@ -10,8 +10,8 @@ import type {
   AsyncReadableTreeDriver,
   TreePath,
 } from '../../tree/types';
-import { transaction, WRITE_TRANSACTION } from './session';
-import type { PostgresPool } from './session';
+import { transaction, WRITE_TRANSACTION } from '../postgres/session';
+import type { PostgresPool } from '../postgres/session';
 
 export type PostgresMappedScalar = string | number | boolean | null;
 

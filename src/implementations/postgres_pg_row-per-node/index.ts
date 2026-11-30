@@ -1,5 +1,8 @@
-import { withDocumentAdmission, postgresSettings } from './admission';
-import type { PostgresOperationOptions, PostgresSettings } from './admission';
+import { withDocumentAdmission, postgresSettings } from '../postgres/admission';
+import type {
+  PostgresOperationOptions,
+  PostgresSettings,
+} from '../postgres/admission';
 import { resolveJsonStoreLimits } from '../../json/limits';
 import type { ResolvedJsonStoreLimits } from '../../json/limits';
 import { encodeJson, normalizeJsonNode } from '../../json/codec';
@@ -8,11 +11,11 @@ import type { AsyncJsonStoreView } from '../../json/store';
 import { toJsonOptions } from '../../json/types';
 import type { JsonOptions, JsonStoreOptions } from '../../json/types';
 import { InvalidNodeError } from '../../tree/errors';
-import { insertSubtree } from './nodes';
-import { postgresReader } from './read';
-import { rowTransaction, WRITE_TRANSACTION } from './session';
-import type { PostgresPool, PostgresRowDatabase } from './session';
-import { postgresWriter } from './write';
+import { insertSubtree } from '../postgres/nodes';
+import { postgresReader } from '../postgres/read';
+import { rowTransaction, WRITE_TRANSACTION } from '../postgres/session';
+import type { PostgresPool, PostgresRowDatabase } from '../postgres/session';
+import { postgresWriter } from '../postgres/write';
 
 export function encodeRootId(rootId: string): string {
   const encoded = JSON.stringify(rootId);

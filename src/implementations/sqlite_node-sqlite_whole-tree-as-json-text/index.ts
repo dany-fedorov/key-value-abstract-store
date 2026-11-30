@@ -4,7 +4,11 @@ import {
 } from '../../tree/errors';
 import { KvasError } from '../../core/kvas-errors';
 import { JsonStoreLimitError, resolveJsonStoreLimits } from '../../json/limits';
-import { loadSnapshot, seedSnapshot, syncSnapshotJson } from '../whole-tree-as-json-text';
+import {
+  loadSnapshot,
+  seedSnapshot,
+  syncSnapshotJson,
+} from '../whole-tree-as-json-text';
 import type { SnapshotChange } from '../whole-tree-as-json-text';
 import type { SyncJsonStoreView } from '../../json/store';
 import { toJsonOptions } from '../../json/types';

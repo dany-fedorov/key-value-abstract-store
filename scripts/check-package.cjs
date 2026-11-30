@@ -98,6 +98,26 @@ try {
     fromConsumer('key-value-abstract-store/index.js').memoryJson,
     pkg.memoryJson,
   );
+  for (const id of Object.keys(pkg.storageAdapters)) {
+    assert.ok(
+      packed.files.some(
+        ({ path: file }) => file === 'implementations/' + id + '/index.js',
+      ),
+      'Expected an implementation directory matching the adapter ID ' + id,
+    );
+    assert.ok(
+      Object.keys(
+        fromConsumer('key-value-abstract-store/implementations/' + id),
+      ).length > 0,
+    );
+  }
+  const previousJsonbPath = fromConsumer(
+    'key-value-abstract-store/implementations/postgres/jsonb-document',
+  );
+  assert.equal(
+    previousJsonbPath.openPostgresJsonbDocument,
+    pkg.openPostgresJsonbDocument,
+  );
   const memoryAdapter = pkg.storageAdapters['memory_js_map-per-branch'];
   assert.equal(memoryAdapter.format, 'map-per-branch');
   assert.deepEqual(memoryAdapter.open({ seedIfMissing: [1] }).readSnapshot(), [

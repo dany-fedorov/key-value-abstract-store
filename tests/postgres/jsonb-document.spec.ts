@@ -6,7 +6,7 @@ import { DocumentMissingError, StoreFormatError } from '../../src/tree/errors';
 import {
   installPostgresJsonbSchema,
   openPostgresJsonbDocument,
-} from '../../src/implementations/postgres/jsonb-document';
+} from '../../src/implementations/postgres_pg_document-in-jsonb-column';
 import { jsonContract } from '../contracts/json';
 
 const connectionString = process.env['KVAS_TEST_DATABASE_URL'];

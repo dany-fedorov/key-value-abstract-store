@@ -1,7 +1,7 @@
-import { openNodeRows } from './adapter';
-import type { PostgresJsonStoreOptions } from './adapter';
-import { installNodeRowsSchema } from './schema';
-import type { PostgresJsSql } from './session';
+import { openNodeRows } from '../postgres_pg_row-per-node';
+import type { PostgresJsonStoreOptions } from '../postgres_pg_row-per-node';
+import { installNodeRowsSchema } from '../postgres/schema';
+import type { PostgresJsSql } from '../postgres/session';
 
 export type { PostgresJsSql };
 

@@ -1,23 +1,26 @@
 import { defineStorageAdapter } from '../storage-adapter';
-import { createMemoryJsonStore } from './memory/json';
-import { openOrCreateFileJsonStore } from './file/adapter';
-import type { FileJsonStoreOptions } from './file/adapter';
-import { openOrCreateSqliteJsonStore } from './sqlite/adapter';
-import type { SqliteDatabase, SqliteJsonStoreOptions } from './sqlite/adapter';
-import { openOrCreateDynamoDbJsonStore } from './dynamo/adapter';
+import { createMemoryJsonStore } from './memory_js_map-per-branch';
+import { openOrCreateFileJsonStore } from './file_node-fs_whole-tree-as-json-text';
+import type { FileJsonStoreOptions } from './file_node-fs_whole-tree-as-json-text';
+import { openOrCreateSqliteJsonStore } from './sqlite_node-sqlite_whole-tree-as-json-text';
+import type {
+  SqliteDatabase,
+  SqliteJsonStoreOptions,
+} from './sqlite_node-sqlite_whole-tree-as-json-text';
+import { openOrCreateDynamoDbJsonStore } from './dynamodb_aws-sdk_whole-tree-as-json-text';
 import type {
   DynamoJsonClient,
   DynamoDbJsonStoreOptions,
-} from './dynamo/adapter';
-import { openOrCreatePostgresJsonStore } from './postgres/adapter';
-import type { PostgresJsonStoreOptions } from './postgres/adapter';
+} from './dynamodb_aws-sdk_whole-tree-as-json-text';
+import { openOrCreatePostgresJsonStore } from './postgres_pg_row-per-node';
+import type { PostgresJsonStoreOptions } from './postgres_pg_row-per-node';
 import type { PostgresPool } from './postgres/session';
 
-import { openPostgresJsonbDocument } from './postgres/jsonb-document';
-import { openPostgresJsNodeRows } from './postgres/postgresjs';
-import type { PostgresJsSql } from './postgres/postgresjs';
-import { openPostgresMappedColumns } from './postgres/mapped-columns';
-import type { PostgresMappedColumnsOptions } from './postgres/mapped-columns';
+import { openPostgresJsonbDocument } from './postgres_pg_document-in-jsonb-column';
+import { openPostgresJsNodeRows } from './postgres_postgresjs_row-per-node';
+import type { PostgresJsSql } from './postgres_postgresjs_row-per-node';
+import { openPostgresMappedColumns } from './postgres_pg_paths-mapped-to-columns';
+import type { PostgresMappedColumnsOptions } from './postgres_pg_paths-mapped-to-columns';
 
 const memory = defineStorageAdapter({
   backend: 'memory',

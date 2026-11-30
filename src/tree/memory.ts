@@ -1,1 +1,1 @@
-export * from '../implementations/memory/tree';
+export * from '../implementations/memory_js_map-per-branch/tree';
