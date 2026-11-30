@@ -1,8 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   asAsyncJsonStore,
+  storageAdapters,
   CommitOutcomeUnknownError,
   openOrCreateSqliteJsonStore,
   openSqliteJson,
@@ -161,4 +163,22 @@ test('snapshot byte limits use UTF-8 even in a UTF-16 SQLite database', () => {
   });
   store.set(['x'], '🦊');
   expect(store.readSnapshot(['x'])).toBe('🦊');
+});
+
+test('the file catalog adapter writes the exact format the SQLite catalog adapter can reopen', async () => {
+  const filePath = join(directory, 'transfer.json');
+  const file = await storageAdapters[
+    'file_node-fs_whole-tree-as-json-text'
+  ].open({ filePath });
+  await file.set(['items', 3], null);
+  const database = connect();
+  const options = { database, documentId: 'import' };
+  const sqlite = storageAdapters['sqlite_node-sqlite_whole-tree-as-json-text'];
+  sqlite.open(options);
+  database
+    .prepare('UPDATE kvas_json_roots SET snapshot = ? WHERE root_id = ?')
+    .run(await readFile(filePath, 'utf8'), JSON.stringify('import'));
+  const imported = sqlite.open(options);
+  expect(imported.readSnapshot(['items'])).toStrictEqual([, , , null]);
+  expect(imported.insertChildWithGeneratedKey(['items'], 'next')).toBe(4);
 });

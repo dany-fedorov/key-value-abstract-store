@@ -1,7 +1,4 @@
-import type {
-  JsonPrimitive,
-  JsonValue,
-} from '../implementations/in-memory-json/kvas-in-memory-json-types';
+import type { JsonPrimitive, JsonValue } from './values';
 import type { Input } from '../tree/types';
 import type { Path } from '../tree/types';
 import type { JsonStoreLimits } from './limits';

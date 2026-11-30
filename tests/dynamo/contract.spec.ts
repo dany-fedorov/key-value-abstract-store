@@ -4,6 +4,7 @@ import {
   DocumentTooLargeError,
   DynamoCommitError,
   openDynamoJson,
+  storageAdapters,
   openOrCreateDynamoDbJsonStore,
 } from '../../src';
 import { jsonContract } from '../contracts/json';
@@ -47,7 +48,10 @@ jsonContract('DynamoDB', (options) =>
 );
 
 test('named DynamoDB factories reject blocking scalars by default', async () => {
-  const store = await openOrCreateDynamoDbJsonStore(client, {
+  const store = await storageAdapters[
+    'dynamodb_aws-sdk_whole-tree-as-json-text'
+  ].open({
+    client,
     tableName: table,
     documentId: randomUUID(),
     seedIfMissing: { title: 'keep' },

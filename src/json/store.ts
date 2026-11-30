@@ -67,6 +67,10 @@ export interface SyncJsonStoreView extends SyncJsonStore {
   insertChildWithGeneratedKey(parentPath: JsonPath, value: JsonInput): JsonKey;
 }
 
+/** Driver for one JSON document. Paths are absolute. Reads distinguish absence from
+ * null and preserve array length and holes. Each set/delete/push is atomic,
+ * including parent creation and key allocation. Enforce the handle's limits and
+ * scalar policy for callers using the JSON view or its underlying tree. */
 export interface SyncJsonDriver
   extends SyncAllocatingDriver<JsonKey, JsonPrimitive, JsonBranch> {
   readSubtree(path: JsonPath): JsonNode | undefined;
@@ -172,6 +176,10 @@ export interface AsyncJsonStoreView extends AsyncJsonStore {
   ): Promise<JsonKey>;
 }
 
+/** Driver for one JSON document. Paths are absolute. Reads distinguish absence from
+ * null and preserve array length and holes. Each set/delete/push is atomic,
+ * including parent creation and key allocation. Enforce the handle's limits and
+ * scalar policy for callers using the JSON view or its underlying tree. */
 export interface AsyncJsonDriver
   extends AsyncAllocatingDriver<JsonKey, JsonPrimitive, JsonBranch> {
   readSubtree(path: JsonPath): Promise<JsonNode | undefined>;

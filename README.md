@@ -107,13 +107,104 @@ JSON store factories accept `limits` for the operations that use that handle. Th
 | PostgreSQL | `await openOrCreatePostgresJsonStore(pool, { documentId, ...options })` | Shared databases and large trees where shallow reads should avoid loading the whole document |
 | DynamoDB | `await openOrCreateDynamoDbJsonStore(client, { tableName, documentId, ...options })` | Small documents in AWS applications using DynamoDB |
 
-Filesystem, SQLite, and DynamoDB load the encoded document for each operation, including key listing. They reuse the parsed read snapshot within a handle when the stored content matches. Their encoding preserves holes and array length separately from present values. A mutation still rewrites the encoded document. PostgreSQL stores individual nodes. Inspection reads the selected node, key iteration selects its immediate keys, and a subtree read loads its descendants.
+Filesystem, SQLite, and DynamoDB load the encoded document for each operation, including key listing. They reuse the parsed read snapshot within a handle when the stored content matches. Their encoding preserves holes and array length separately from present values. A mutation still rewrites the encoded document. The default PostgreSQL layout stores individual nodes. Inspection reads the selected node, key iteration selects its immediate keys, and a subtree read loads its descendants.
 
 Use the memory stores and generic trees in browser bundles. The file and DynamoDB adapters in this package use Node.js APIs, and the SQLite and PostgreSQL adapters require a compatible database connection.
 
-SQLite, PostgreSQL, and DynamoDB store the JSON-encoded form of each document ID in their own storage, including the quotes around a string.
+SQLite, the KVAS-managed PostgreSQL layouts, and DynamoDB store the JSON-encoded form of each document ID in their own storage, including the quotes around a string.
 
-In a multi-tenant service, authorize the selected document ID against the authenticated tenant before you open or create it. Apply the same authorization if you accept a file identifier, and map it to an application-controlled path. For database-enforced separation on a shared PostgreSQL database, use a runtime role distinct from the schema owner and deploy policies for both the roots and nodes tables.
+In a multi-tenant service, authorize the selected document ID against the authenticated tenant before you open or create it. Apply the same authorization if you accept a file identifier, and map it to an application-controlled path. For database-enforced separation on a shared PostgreSQL database, use a runtime role distinct from the schema owner and apply policies to the tables your adapter uses (both roots and nodes for row-per-node).
+
+#### Select a storage adapter
+
+Choose the adapter when opening the store. Pass the returned JSON or tree view to application code. Each adapter declares its `backend`, `client`, and `format`. Its catalog ID joins those names with underscores.
+
+| Adapter ID | What you will find in storage |
+| --- | --- |
+| `memory_js_map-per-branch` | A JavaScript Map for each branch's children |
+| `file_node-fs_whole-tree-as-json-text` | A file containing the entire encoded tree |
+| `sqlite_node-sqlite_whole-tree-as-json-text` | A SQLite TEXT column containing the same encoded tree |
+| `dynamodb_aws-sdk_whole-tree-as-json-text` | A DynamoDB item with the same encoded tree in a string attribute |
+| `postgres_pg_row-per-node` | A row for each branch or leaf, with a link to its parent |
+| `postgres_postgresjs_row-per-node` | The same rows, accessed with the `postgres` npm client |
+| `postgres_pg_document-in-jsonb-column` | A queryable JSONB document in one row, with metadata for sparse arrays |
+| `postgres_pg_paths-mapped-to-columns` | Scalar values in the application columns you explicitly map |
+
+For example, to query a stored profile from SQL, choose the JSONB adapter. The row-per-node adapter fits applications that often list a branch's children without reading the whole document.
+
+```ts
+import { Pool } from 'pg';
+import { installPostgresJsonbSchema, storageAdapters } from 'key-value-abstract-store';
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+try {
+  await installPostgresJsonbSchema(pool);
+  const adapter = storageAdapters['postgres_pg_document-in-jsonb-column'];
+  const profiles = await adapter.open({ pool, documentId: 'profiles' });
+  await profiles.set(['ada', 'name'], 'Ada');
+  const result = await pool.query(
+    "SELECT document #>> '{ada,name}' AS name FROM kvas.jsonb_documents WHERE root_id = $1",
+    [JSON.stringify('profiles')],
+  );
+  console.log(result.rows[0].name); // Ada
+} finally {
+  await pool.end();
+}
+```
+
+Changing the client for `row-per-node` reopens the same data. Install its schema with `installPostgresSchema(pool)` for pg or `installPostgresJsSchema(sql)` for Postgres.js. Open the latter with `storageAdapters['postgres_postgresjs_row-per-node'].open({ sql, documentId })`. Use a Postgres.js pool with default incoming column, row, and value decoding and array type discovery enabled. Outgoing-only naming transforms are supported. Changing the format selects different storage. To migrate documents between full JSON adapters, read from the source and seed a **new** destination document. Preserve the in-memory result during transfer so sparse array holes survive.
+
+**JSONB** stores ordinary objects and dense arrays directly. Sparse arrays use objects keyed by the present indexes, with a metadata tree in the `sparse_arrays` column that records their logical lengths. A document containing NUL or an isolated UTF-16 surrogate in a string or property name uses an escaped snapshot string for the entire document. KVAS restores the original values when reading. Each operation reads the document, and a write locks the row and replaces its contents in a transaction. Whole-document limits apply. SQL writers changing sparse array structure must keep both columns consistent.
+
+**Mapped columns** work with an existing table and a unique row key. Provide literal paths, SQL column names, and column types (`text`, `integer` for int4, or `boolean`). The result exposes a readable generic tree and explicit column writes. SQL NULL is a present leaf. A missing row inspects as missing. Writes require the row to exist.
+
+```ts
+const contacts = storageAdapters['postgres_pg_paths-mapped-to-columns'].open({
+  pool, schema: 'public', table: 'contacts', keyColumn: 'id', keyValue: 42,
+  columns: [
+    { path: ['profile', 'name'], column: 'display_name', type: 'text' },
+    { path: ['active'], column: 'active', type: 'boolean' },
+  ],
+});
+await contacts.setColumns([
+  { path: ['profile', 'name'], value: 'Ada' },
+  { path: ['active'], value: true },
+]);
+console.log(await contacts.tree.inspectNode(['profile', 'name']));
+// { kind: 'leaf', value: 'Ada' }
+```
+
+#### Implement a storage adapter
+
+Use `defineStorageAdapter` to give your implementation a typed `open(options)` function and a derived ID. Applications can keep their own catalog alongside the built-ins. For a backend that stores whole documents, implement two operations on one initialized document:
+
+- `read()` returns the latest committed snapshot string.
+- `update(edit)` calls the supplied edit with the current string, atomically persists its optional replacement, then returns its result. An edit that throws must leave the old value intact. For a shared database, use a transaction or a conditional write that reruns the edit after a conflict.
+
+```ts
+import { createJsonSnapshot, createSyncJsonStoreFromSnapshotStorage, defineStorageAdapter } from 'key-value-abstract-store';
+import type { JsonStoreOptions } from 'key-value-abstract-store';
+
+// A single-process example. Each open creates one independent document.
+const adapter = defineStorageAdapter({
+  backend: 'memory', client: 'js', format: 'whole-tree-as-json-text',
+  open(options?: JsonStoreOptions) {
+    let text = createJsonSnapshot(options);
+    return createSyncJsonStoreFromSnapshotStorage({
+      read: () => text,
+      update(edit) {
+        const change = edit(text);
+        if (change.snapshot !== undefined) text = change.snapshot;
+        return change.result;
+      },
+    }, options);
+  },
+});
+const store = adapter.open();
+store.set(['profile', 'name'], 'Ada');
+```
+
+A snapshot is versioned JSON text containing the root node and its descendants. An array records its length and present indexes separately, so an absent index survives a round trip alongside a stored null. For asynchronous storage use `createAsyncJsonStoreFromSnapshotStorage`. For native path operations implement `SyncJsonDriver` or `AsyncJsonDriver` and use `createSyncJsonStoreFromDriver` or `createAsyncJsonStoreFromDriver`. Generic tree adapters can return a tree directly from the existing tree driver factories. [Generic trees and custom drivers](#generic-trees-and-custom-drivers)
 
 #### Filesystem
 

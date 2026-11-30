@@ -60,17 +60,17 @@ export {
   createAsyncMemoryTree,
   memoryTree,
   memoryTreeAsync,
-} from './tree/memory';
+} from './implementations/memory/tree';
 export type {
   MemoryTreeCreationOptions,
   MemoryTreeOptions,
-} from './tree/memory';
+} from './implementations/memory/tree';
 export {
   createMemoryJsonStore,
   createAsyncMemoryJsonStore,
   memoryJson,
   memoryJsonAsync,
-} from './json/memory';
+} from './implementations/memory/json';
 export type {
   SyncJsonStore,
   AsyncJsonStore,
@@ -98,28 +98,79 @@ export type {
 export {
   openOrCreatePostgresJsonStore,
   openPostgresJson,
-} from './postgres/adapter';
-export type { PostgresJsonStoreOptions } from './postgres/adapter';
-export { installPostgresSchema } from './postgres/schema';
-export { PostgresCommitError } from './postgres/session';
-export type { PostgresClient, PostgresPool } from './postgres/session';
-export { openOrCreateSqliteJsonStore, openSqliteJson } from './sqlite/adapter';
-export type { SqliteDatabase, SqliteJsonStoreOptions } from './sqlite/adapter';
-export { openOrCreateFileJsonStore, openFileJson } from './file/adapter';
-export type { FileJsonOptions, FileJsonStoreOptions } from './file/adapter';
+} from './implementations/postgres/adapter';
+export type { PostgresJsonStoreOptions } from './implementations/postgres/adapter';
+export { installPostgresSchema } from './implementations/postgres/schema';
+export { PostgresCommitError } from './implementations/postgres/session';
+export type {
+  PostgresClient,
+  PostgresPool,
+} from './implementations/postgres/session';
+export {
+  openOrCreateSqliteJsonStore,
+  openSqliteJson,
+} from './implementations/sqlite/adapter';
+export type {
+  SqliteDatabase,
+  SqliteJsonStoreOptions,
+} from './implementations/sqlite/adapter';
+export {
+  openOrCreateFileJsonStore,
+  openFileJson,
+} from './implementations/file/adapter';
+export type {
+  FileJsonOptions,
+  FileJsonStoreOptions,
+} from './implementations/file/adapter';
 export {
   openDynamoJson,
   openOrCreateDynamoDbJsonStore,
-} from './dynamo/adapter';
+} from './implementations/dynamo/adapter';
 export {
   FileCommitError,
   FileLockTimeoutError,
   DynamoCommitError,
   DynamoWriteConflictError,
   DynamoWriteQueueFullError,
-} from './json/backend-errors';
+} from './implementations/backend-errors';
 export type {
   DynamoJsonClient,
   DynamoJsonOptions,
   DynamoDbJsonStoreOptions,
-} from './dynamo/adapter';
+} from './implementations/dynamo/adapter';
+export { defineStorageAdapter } from './storage-adapter';
+export type { StorageAdapter } from './storage-adapter';
+export { storageAdapters } from './implementations/catalog';
+export {
+  syncJsonView as createSyncJsonStoreFromDriver,
+  asyncJsonView as createAsyncJsonStoreFromDriver,
+} from './json/store';
+export type { SyncJsonDriver, AsyncJsonDriver } from './json/store';
+export {
+  createJsonSnapshot,
+  createSyncJsonStoreFromSnapshotStorage,
+  createAsyncJsonStoreFromSnapshotStorage,
+} from './implementations/whole-tree-as-json-text';
+export type {
+  SnapshotEdit,
+  SnapshotChange,
+  SyncJsonSnapshotStorage,
+  AsyncJsonSnapshotStorage,
+} from './implementations/whole-tree-as-json-text';
+export {
+  installPostgresJsonbSchema,
+  openPostgresJsonbDocument,
+} from './implementations/postgres/jsonb-document';
+export {
+  openPostgresJsNodeRows,
+  installPostgresJsSchema,
+} from './implementations/postgres/postgresjs';
+export type { PostgresJsSql } from './implementations/postgres/postgresjs';
+export { openPostgresMappedColumns } from './implementations/postgres/mapped-columns';
+export type {
+  PostgresMappedScalar,
+  PostgresColumnMapping,
+  PostgresMappedColumnsOptions,
+  PostgresColumnUpdate,
+  PostgresMappedColumns,
+} from './implementations/postgres/mapped-columns';

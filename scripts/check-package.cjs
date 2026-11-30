@@ -98,6 +98,15 @@ try {
     fromConsumer('key-value-abstract-store/index.js').memoryJson,
     pkg.memoryJson,
   );
+  const memoryAdapter = pkg.storageAdapters['memory_js_map-per-branch'];
+  assert.equal(memoryAdapter.format, 'map-per-branch');
+  assert.deepEqual(memoryAdapter.open({ seedIfMissing: [1] }).readSnapshot(), [
+    1,
+  ]);
+  assert.equal(
+    fromConsumer('key-value-abstract-store/json/memory').createMemoryJsonStore,
+    pkg.createMemoryJsonStore,
+  );
   const legacyStore = legacy.KvasInMemoryJsonDataSource.createSyncDataSource();
   legacyStore.setJSO(['legacy'], 7);
   assert.equal(legacyStore.getJSO(['legacy']).prop.value, 7);
@@ -120,6 +129,9 @@ try {
   ]) {
     assert.equal(typeof pkg[factory], 'function');
   }
+  assert.throws(() => fromConsumer.resolve('postgres'), {
+    code: 'MODULE_NOT_FOUND',
+  });
   assert.throws(() => fromConsumer.resolve('pg'), { code: 'MODULE_NOT_FOUND' });
   assert.throws(() => fromConsumer.resolve('@aws-sdk/client-dynamodb'), {
     code: 'MODULE_NOT_FOUND',
@@ -133,6 +145,18 @@ try {
       "import { openFileJson, openSqliteJson, openDynamoJson } from 'key-value-abstract-store';",
       "import { createAsyncMemoryJsonStore, createMemoryTree } from 'key-value-abstract-store';",
       "import type { AsyncJsonStoreView, SyncWritableTree } from 'key-value-abstract-store';",
+      "import { defineStorageAdapter, storageAdapters } from 'key-value-abstract-store';",
+      "import type { StorageAdapter } from 'key-value-abstract-store';",
+      "const adapter: StorageAdapter<{}, AsyncJsonStoreView> = defineStorageAdapter({ backend: 'test', client: 'js', format: 'map-per-branch', open: createAsyncMemoryJsonStore });",
+      'void adapter.open({}).readSnapshot();',
+      "void storageAdapters['memory_js_map-per-branch'].open().readSnapshot();",
+      "import { createSyncJsonStoreFromDriver, createAsyncJsonStoreFromDriver } from 'key-value-abstract-store';",
+      "import type { SyncJsonDriver, AsyncJsonDriver } from 'key-value-abstract-store';",
+      'declare const syncDriver: SyncJsonDriver, asyncDriver: AsyncJsonDriver;',
+      "void createSyncJsonStoreFromDriver(syncDriver).viewAt(['a']).readSnapshot();",
+      'void createAsyncJsonStoreFromDriver(asyncDriver).tree.childKeys();',
+      "const binary = defineStorageAdapter({backend:'memory', client:'js', format:'map-per-branch', open: createMemoryTree});",
+      "binary.open<string, Uint8Array, 'dir'>({rootBranchMetadata:'dir', metadataForImplicitBranch:()=>'dir'}).set(['file'], leaf(new Uint8Array(1)));",
       "import { KvasMap } from 'key-value-abstract-store/core';",
       'const store: AsyncJsonStore = memoryJsonAsync();',
       "const tree: SyncTree<symbol, Uint8Array, 'directory'> = memoryTree({ rootKind: 'directory', parentKind: () => 'directory' });",

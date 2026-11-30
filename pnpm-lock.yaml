@@ -15,6 +15,7 @@ specifiers:
   eslint-plugin-import: 2.26.0
   jest: ^28.1.2
   pg: 8.13.1
+  postgres: 3.4.7
   prettier: 2.7.1
   ts-jest: ^28.0.5
   ts-node: ^10.8.2
@@ -37,6 +38,7 @@ devDependencies:
   eslint-plugin-import: 2.26.0_zgg5sxdhnxsuz2d3vdnwdtmcnu
   jest: 28.1.3_n3xoy7qirjmlijzezdtlwczclm
   pg: 8.13.1
+  postgres: 3.4.7
   prettier: 2.7.1
   ts-jest: 28.0.7_lhw3xkmzugq5tscs3x2ndm4sby
   ts-node: 10.9.1_vugoqbkjnxc3odpmeek2omb3o4
@@ -3843,6 +3845,11 @@ packages:
 
   /postgres-range/1.1.4:
     resolution: {integrity: sha512-i/hbxIE9803Alj/6ytL7UHQxRvZkI9O4Sy+J3HGc4F4oo/2eQAjTSNJ0bfxyse3bH0nuVesCk+3IRLaMtG3H6w==}
+    dev: true
+
+  /postgres/3.4.7:
+    resolution: {integrity: sha512-Jtc2612XINuBjIl/QTWsV5UvE8UHuNblcO3vVADSrKsrc6RqGX6lOW1cEo3CM2v0XG4Nat8nI+YM7/f26VxXLw==}
+    engines: {node: '>=12'}
     dev: true
 
   /prelude-ls/1.2.1:
