@@ -2,7 +2,7 @@ import { KvasValueType } from '@core/kvas-types';
 import { KvasInMemoryJsonDataSource } from '@in-memory-json/kvas-in-memory-json-data-source';
 import { KvasInMemoryJsonMap } from '@in-memory-json/kvas-in-memory-json-map';
 import { KvasInMemoryJsonMapOperations } from '@in-memory-json/kvas-in-memory-json-map-operations';
-import type { JsonPrimitive } from '@in-memory-json/kvas-in-memory-json-types';
+import type { JsonPrimitive } from '../../../src';
 
 test('legacy JSON reads use own data properties', () => {
   const prototype = { label: 'inherited' };

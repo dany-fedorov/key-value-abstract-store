@@ -1,9 +1,14 @@
-import type { JsonPrimitive, JsonValue } from './values';
 import type { Input } from '../tree/types';
 import type { Path } from '../tree/types';
 import type { JsonStoreLimits } from './limits';
 
-export type { JsonPrimitive, JsonValue };
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue<P extends JsonPrimitive = JsonPrimitive> =
+  | P
+  | JsonComposite<P>;
+export type JsonComposite<P extends JsonPrimitive> =
+  | JsonObject<P>
+  | JsonArray<P>;
 export type JsonKey = string | number;
 /** Literal object-property strings and numeric array indexes. Numbers infer missing arrays. */
 export type JsonPath = Path<JsonKey>;
@@ -13,9 +18,11 @@ export type JsonContainerInput =
   | { readonly [key: string]: JsonInput }
   | readonly JsonInput[];
 /** Detached JSON object returned by a store read. */
-export type JsonObject = { [key: string]: JsonValue };
+export type JsonObject<P extends JsonPrimitive = JsonPrimitive> = {
+  [key: string]: JsonValue<P>;
+};
 /** Detached JSON array. A hole reads as undefined and serializes as null. */
-export type JsonArray = JsonValue[];
+export type JsonArray<P extends JsonPrimitive = JsonPrimitive> = JsonValue<P>[];
 /** Describes a JSON branch without materializing its children. */
 export type JsonBranchMetadata =
   | { readonly type: 'object' }

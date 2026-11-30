@@ -1,3 +1,4 @@
+import { defineStorageAdapter } from '../../storage-adapter';
 import { withDocumentAdmission, postgresSettings } from '../postgres/admission';
 import type {
   PostgresOperationOptions,
@@ -126,3 +127,11 @@ export async function openNodeRows(
     Object.assign(toJsonOptions(options), postgresSettings(options)),
   );
 }
+
+export const postgresStorageAdapter = defineStorageAdapter({
+  backend: 'postgres',
+  client: 'pg',
+  format: 'row-per-node',
+  open: (options: PostgresJsonStoreOptions & { pool: PostgresPool }) =>
+    openOrCreatePostgresJsonStore(options.pool, options),
+});

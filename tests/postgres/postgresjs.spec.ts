@@ -1,11 +1,11 @@
 import postgres from 'postgres';
 import { PostgresCommitError, storageAdapters } from '../../src';
-import { openOrCreatePostgresJsonStore } from '../../src/postgres/adapter';
+import { openOrCreatePostgresJsonStore } from '../../src/implementations/postgres_pg_row-per-node';
 import {
   installPostgresJsSchema,
   openPostgresJsNodeRows,
 } from '../../src/implementations/postgres_postgresjs_row-per-node';
-import type { PostgresJsSql } from '../../src/implementations/postgres_postgresjs_row-per-node';
+import type { PostgresJsSql } from '../../src/implementations/postgres/session';
 import { jsonContract } from '../contracts/json';
 import { postgresFixture } from './fixture';
 

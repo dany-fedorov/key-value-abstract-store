@@ -109,7 +109,7 @@ JSON store factories accept `limits` for the operations that use that handle. Th
 
 Filesystem, SQLite, and DynamoDB load the encoded document for each operation, including key listing. They reuse the parsed read snapshot within a handle when the stored content matches. Their encoding preserves holes and array length separately from present values. A mutation still rewrites the encoded document. The default PostgreSQL layout stores individual nodes. Inspection reads the selected node, key iteration selects its immediate keys, and a subtree read loads its descendants.
 
-Use the memory stores and generic trees in browser bundles. The file and DynamoDB adapters in this package use Node.js APIs, and the SQLite and PostgreSQL adapters require a compatible database connection.
+Use the memory stores and generic trees in browser bundles. The browser catalog omits the file and DynamoDB adapters. The file and DynamoDB adapters in this package use Node.js APIs, and the SQLite and PostgreSQL adapters require a compatible database connection.
 
 SQLite, the KVAS-managed PostgreSQL layouts, and DynamoDB store the JSON-encoded form of each document ID in their own storage, including the quotes around a string.
 
@@ -118,6 +118,8 @@ In a multi-tenant service, authorize the selected document ID against the authen
 #### Select a storage adapter
 
 Choose the adapter when opening the store. Pass the returned JSON or tree view to application code. Each adapter declares its `backend`, `client`, and `format`. Its catalog ID joins those names with underscores and matches its directory under `src/implementations/`.
+
+For direct adapter imports, use `key-value-abstract-store/implementations/<adapter-id>`. If you previously imported from a path such as `key-value-abstract-store/dynamo/adapter`, switch to the package root or the matching adapter directory.
 
 | Adapter ID | What you will find in storage |
 | --- | --- |

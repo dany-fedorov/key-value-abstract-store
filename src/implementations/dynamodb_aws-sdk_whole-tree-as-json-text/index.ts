@@ -1,3 +1,4 @@
+import { defineStorageAdapter } from '../../storage-adapter';
 import {
   DynamoWriteConflictError,
   DynamoWriteQueueFullError,
@@ -45,12 +46,6 @@ export interface DynamoJsonOptions extends JsonOptions {
   /** Maximum waiting writes for one client and document. */
   maxQueuedWrites?: number | undefined;
 }
-
-export {
-  DynamoWriteConflictError,
-  DynamoWriteQueueFullError,
-  DynamoCommitError,
-} from '../backend-errors';
 
 class LegacyDocumentLimitError extends RangeError {}
 
@@ -287,3 +282,11 @@ export async function openOrCreateDynamoDbJsonStore(
     true,
   );
 }
+
+export const dynamoStorageAdapter = defineStorageAdapter({
+  backend: 'dynamodb',
+  client: 'aws-sdk',
+  format: 'whole-tree-as-json-text',
+  open: (options: DynamoDbJsonStoreOptions & { client: DynamoJsonClient }) =>
+    openOrCreateDynamoDbJsonStore(options.client, options),
+});

@@ -1,3 +1,4 @@
+import { defineStorageAdapter } from '../../storage-adapter';
 import { FileCommitError, FileLockTimeoutError } from '../backend-errors';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -31,8 +32,6 @@ import { DocumentMissingError, StoreFormatError } from '../../tree/errors';
 export interface FileJsonOptions extends JsonOptions {
   lockTimeoutMs?: number | undefined;
 }
-
-export { FileCommitError, FileLockTimeoutError } from '../backend-errors';
 
 const SNAPSHOT_READ_FLAGS =
   constants.O_RDONLY |
@@ -225,3 +224,11 @@ export async function openOrCreateFileJsonStore(
   });
   return openFileJson(filePath, settings);
 }
+
+export const fileStorageAdapter = defineStorageAdapter({
+  backend: 'file',
+  client: 'node-fs',
+  format: 'whole-tree-as-json-text',
+  open: (options: FileJsonStoreOptions & { filePath: string }) =>
+    openOrCreateFileJsonStore(options.filePath, options),
+});

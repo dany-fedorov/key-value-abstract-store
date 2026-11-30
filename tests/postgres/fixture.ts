@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
-import { installPostgresSchema } from '../../src/postgres/schema';
+import { installPostgresSchema } from '../../src/implementations/postgres/schema';
 
 export function postgresFixture() {
   const connectionString = process.env['KVAS_TEST_DATABASE_URL'];

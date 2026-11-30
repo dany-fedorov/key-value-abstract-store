@@ -1,3 +1,4 @@
+import { defineStorageAdapter } from '../../storage-adapter';
 import { KvasError } from '../../core/kvas-errors';
 import { JsonStoreLimitError, resolveJsonStoreLimits } from '../../json/limits';
 import { asyncSnapshotJson, seedSnapshot } from '../whole-tree-as-json-text';
@@ -124,3 +125,11 @@ export async function openPostgresJsonbDocument(
     limits,
   );
 }
+
+export const jsonbStorageAdapter = defineStorageAdapter({
+  backend: 'postgres',
+  client: 'pg',
+  format: 'document-in-jsonb-column',
+  open: (options: PostgresJsonStoreOptions & { pool: PostgresPool }) =>
+    openPostgresJsonbDocument(options.pool, options),
+});

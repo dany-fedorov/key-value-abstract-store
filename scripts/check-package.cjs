@@ -87,13 +87,6 @@ try {
     "{ theme: 'dark' }",
   );
   const pkg = fromConsumer('key-value-abstract-store');
-  const legacy = fromConsumer(
-    'key-value-abstract-store/implementations/in-memory-json',
-  );
-  assert.equal(
-    legacy.KvasInMemoryJsonDataSource,
-    pkg.inMemoryJson.KvasInMemoryJsonDataSource,
-  );
   assert.equal(
     fromConsumer('key-value-abstract-store/index.js').memoryJson,
     pkg.memoryJson,
@@ -111,25 +104,29 @@ try {
       ).length > 0,
     );
   }
-  const previousJsonbPath = fromConsumer(
-    'key-value-abstract-store/implementations/postgres/jsonb-document',
-  );
-  assert.equal(
-    previousJsonbPath.openPostgresJsonbDocument,
-    pkg.openPostgresJsonbDocument,
-  );
+  for (const obsolete of [
+    'dynamo/adapter',
+    'file/adapter',
+    'sqlite/adapter',
+    'postgres/adapter',
+    'json/memory',
+    'tree/memory',
+    'core',
+    'implementations/in-memory-json',
+    'implementations/postgres/jsonb-document',
+    'implementations/dynamo/adapter',
+    'implementations/memory/json',
+  ]) {
+    assert.throws(
+      () => fromConsumer.resolve('key-value-abstract-store/' + obsolete),
+      { code: 'MODULE_NOT_FOUND' },
+    );
+  }
   const memoryAdapter = pkg.storageAdapters['memory_js_map-per-branch'];
   assert.equal(memoryAdapter.format, 'map-per-branch');
   assert.deepEqual(memoryAdapter.open({ seedIfMissing: [1] }).readSnapshot(), [
     1,
   ]);
-  assert.equal(
-    fromConsumer('key-value-abstract-store/json/memory').createMemoryJsonStore,
-    pkg.createMemoryJsonStore,
-  );
-  const legacyStore = legacy.KvasInMemoryJsonDataSource.createSyncDataSource();
-  legacyStore.setJSO(['legacy'], 7);
-  assert.equal(legacyStore.getJSO(['legacy']).prop.value, 7);
   const store = pkg.memoryJson();
   store.set(['a', 1], null);
   assert.deepEqual(store.get([]), { a: [, null] });
@@ -177,12 +174,10 @@ try {
       'void createAsyncJsonStoreFromDriver(asyncDriver).tree.childKeys();',
       "const binary = defineStorageAdapter({backend:'memory', client:'js', format:'map-per-branch', open: createMemoryTree});",
       "binary.open<string, Uint8Array, 'dir'>({rootBranchMetadata:'dir', metadataForImplicitBranch:()=>'dir'}).set(['file'], leaf(new Uint8Array(1)));",
-      "import { KvasMap } from 'key-value-abstract-store/core';",
       'const store: AsyncJsonStore = memoryJsonAsync();',
       "const tree: SyncTree<symbol, Uint8Array, 'directory'> = memoryTree({ rootKind: 'directory', parentKind: () => 'directory' });",
       'tree.set([Symbol()], leaf(Uint8Array.of(1)));',
       'void store.get([]);',
-      'void KvasMap;',
       'void [openFileJson, openSqliteJson, openDynamoJson];',
       'const named: AsyncJsonStoreView = createAsyncMemoryJsonStore({ seedIfMissing: { a: [1] } as const });',
       "void named.viewAt(['a']).insertChildWithGeneratedKey([], 2);",

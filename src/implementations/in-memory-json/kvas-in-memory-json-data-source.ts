@@ -2,11 +2,7 @@ import {
   KvasDataSource,
   KvasDataSourceInitializeOptions,
 } from '@core/kvas-data-source';
-import type {
-  JsonComposite,
-  JsonPrimitive,
-  JsonValue,
-} from '@in-memory-json/kvas-in-memory-json-types';
+import type { JsonComposite, JsonPrimitive, JsonValue } from '../../json/types';
 import type { KvasInMemoryJsonTypeParameters } from '@in-memory-json/kvas-in-memory-json-map';
 import type { KvasInMemoryJsonMap } from '@in-memory-json/kvas-in-memory-json-map';
 import { KvasInMemoryJsonMapOperations } from '@in-memory-json/kvas-in-memory-json-map-operations';

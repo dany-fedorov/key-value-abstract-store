@@ -1,8 +1,5 @@
-import type {
-  JsonComposite,
-  JsonCompositeUnconstrained,
-  JsonPrimitive,
-} from '@in-memory-json/kvas-in-memory-json-types';
+import type { JsonComposite, JsonPrimitive } from '../../json/types';
+import type { JsonCompositeUnconstrained } from '@in-memory-json/kvas-in-memory-json-types';
 import { KvasSyncOrPromiseResult, KvasValueType } from '@core/kvas-types';
 import { KvasError, KvasErrorConstructor } from '@core/kvas-errors';
 import { jsonStringifySafe } from '@in-memory-json/kvas-in-memory-json-utils';

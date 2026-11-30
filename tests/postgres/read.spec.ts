@@ -1,7 +1,7 @@
 import { encodeJson } from '../../src/json/codec';
 import { openOrCreatePostgresJsonStore, StoreFormatError } from '../../src';
-import { openPostgresReader } from '../../src/postgres/adapter';
-import { postgresReader } from '../../src/postgres/read';
+import { openPostgresReader } from '../../src/implementations/postgres_pg_row-per-node';
+import { postgresReader } from '../../src/implementations/postgres/read';
 import { Pool } from 'pg';
 import { postgresFixture } from './fixture';
 

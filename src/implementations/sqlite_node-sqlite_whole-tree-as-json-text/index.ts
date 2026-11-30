@@ -1,3 +1,4 @@
+import { defineStorageAdapter } from '../../storage-adapter';
 import {
   CommitOutcomeUnknownError,
   DocumentMissingError,
@@ -141,3 +142,11 @@ export function openOrCreateSqliteJsonStore(
 ): SyncJsonStoreView {
   return openSqliteJson(db, options.documentId, toJsonOptions(options));
 }
+
+export const sqliteStorageAdapter = defineStorageAdapter({
+  backend: 'sqlite',
+  client: 'node-sqlite',
+  format: 'whole-tree-as-json-text',
+  open: (options: SqliteJsonStoreOptions & { database: SqliteDatabase }) =>
+    openOrCreateSqliteJsonStore(options.database, options),
+});

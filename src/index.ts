@@ -1,7 +1,3 @@
-/** Original low-level map and data-source interfaces. New generic code can use the tree interfaces. */
-export * as core from './core';
-/** Original in-memory data-source classes. New JSON code can use createMemoryJsonStore. */
-export * as inMemoryJson from './implementations/in-memory-json';
 export { branch, leaf } from './tree/types';
 export type {
   Path,
@@ -70,7 +66,7 @@ export {
   createAsyncMemoryJsonStore,
   memoryJson,
   memoryJsonAsync,
-} from './implementations/memory_js_map-per-branch/json';
+} from './implementations/memory_js_map-per-branch';
 export type {
   SyncJsonStore,
   AsyncJsonStore,
@@ -105,6 +101,7 @@ export { PostgresCommitError } from './implementations/postgres/session';
 export type {
   PostgresClient,
   PostgresPool,
+  PostgresJsSql,
 } from './implementations/postgres/session';
 export {
   openOrCreateSqliteJsonStore,
@@ -165,7 +162,6 @@ export {
   openPostgresJsNodeRows,
   installPostgresJsSchema,
 } from './implementations/postgres_postgresjs_row-per-node';
-export type { PostgresJsSql } from './implementations/postgres_postgresjs_row-per-node';
 export { openPostgresMappedColumns } from './implementations/postgres_pg_paths-mapped-to-columns';
 export type {
   PostgresMappedScalar,

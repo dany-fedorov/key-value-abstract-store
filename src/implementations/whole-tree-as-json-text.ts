@@ -12,7 +12,7 @@ import {
   utf8Length,
 } from '../json/limits';
 import type { JsonStoreLimits, ResolvedJsonStoreLimits } from '../json/limits';
-import { memoryJsonDriver } from './memory_js_map-per-branch/json';
+import { memoryJsonDriver } from './memory_js_map-per-branch';
 import { asyncJsonView, syncJsonView } from '../json/store';
 import type {
   AsyncJsonStoreView,

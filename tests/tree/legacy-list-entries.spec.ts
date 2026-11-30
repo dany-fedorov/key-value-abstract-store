@@ -1,7 +1,10 @@
-import { core, inMemoryJson } from '../../src';
+import { KvasMap } from '@core/kvas-map';
+import { KvasValueType } from '@core/kvas-types';
+import type { KvasTypeParameters } from '@core/kvas-types';
+import { KvasInMemoryJsonMap } from '@in-memory-json/kvas-in-memory-json-map';
 
 test('legacy listing exposes entry values in both modes', async () => {
-  const map = new inMemoryJson.KvasInMemoryJsonMap({ data: { a: 'one' } });
+  const map = new KvasInMemoryJsonMap({ data: { a: 'one' } });
   expect(map.listEntries().sync?.()).toEqual([{ key: 'a', value: 'one' }]);
   await expect(map.listEntries().promise()).resolves.toEqual([
     { key: 'a', value: 'one' },
@@ -9,16 +12,14 @@ test('legacy listing exposes entry values in both modes', async () => {
 });
 
 test('legacy async-only maps read entries asynchronously', async () => {
-  class AsyncOnlyMap extends core.KvasMap<
-    core.KvasTypeParameters<string, string>
-  > {
+  class AsyncOnlyMap extends KvasMap<KvasTypeParameters<string, string>> {
     listKeys() {
       return { promise: async () => ['a'] };
     }
     getKey() {
       return {
         promise: async () => ({
-          type: core.KvasValueType.PRIMITIVE,
+          type: KvasValueType.PRIMITIVE,
           value: 'one',
         }),
       };

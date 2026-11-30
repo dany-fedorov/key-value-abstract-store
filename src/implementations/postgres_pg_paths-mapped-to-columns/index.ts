@@ -1,3 +1,4 @@
+import { defineStorageAdapter } from '../../storage-adapter';
 import {
   DocumentMissingError,
   InvalidNodeError,
@@ -257,3 +258,11 @@ export function openPostgresMappedColumns(
     setColumns,
   };
 }
+
+export const mappedStorageAdapter = defineStorageAdapter({
+  backend: 'postgres',
+  client: 'pg',
+  format: 'paths-mapped-to-columns',
+  open: (options: PostgresMappedColumnsOptions & { pool: PostgresPool }) =>
+    openPostgresMappedColumns(options.pool, options),
+});

@@ -1,8 +1,4 @@
-import type {
-  JsonComposite,
-  JsonPrimitive,
-  JsonValue,
-} from '@in-memory-json/kvas-in-memory-json-types';
+import type { JsonComposite, JsonPrimitive, JsonValue } from '../../json/types';
 import {
   KvasMapOperationsCreateMapOptions,
   KvasMapOperations,

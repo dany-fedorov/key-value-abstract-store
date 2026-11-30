@@ -1,7 +1,7 @@
 import { KvasInMemoryJsonDataSource } from '@in-memory-json/kvas-in-memory-json-data-source';
 import type { KvasEMapSyncMixin } from '@core/kvas-map';
 import { KvasInMemoryJsonMap } from '@in-memory-json/kvas-in-memory-json-map';
-import type { JsonValue } from '@in-memory-json/kvas-in-memory-json-types';
+import type { JsonValue } from '../src';
 import { jsonStringifySafe } from '@in-memory-json/kvas-in-memory-json-utils';
 
 const main = () => {
