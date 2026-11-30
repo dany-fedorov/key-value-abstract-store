@@ -1,5 +1,5 @@
 import { KvasError } from '../core/kvas-errors';
-import type { JsonKey, JsonPath, JsonPrimitive } from './types';
+import type { JsonKey, JsonNode, JsonPath, JsonPrimitive } from './types';
 
 /** Resource limits for one JSON operation. Snapshot adapters also cap stored snapshot bytes. */
 export interface JsonStoreLimits {
@@ -83,17 +83,39 @@ export function utf8Length(value: string): number {
 export function checkJsonPath(
   path: JsonPath,
   limits: ResolvedJsonStoreLimits,
-): void {
+): number {
   enforceJsonLimit(limits, 'maxDepth', path.length);
   let bytes = 0;
-  for (const key of path) {
-    if (typeof key === 'string') {
-      // A UTF-16 code unit contributes at least one byte when encoded in UTF-8.
-      enforceJsonLimit(limits, 'maxBytes', bytes + key.length);
-      bytes += utf8Length(key);
+  for (const key of path) bytes = addJsonPathKeyBytes(limits, bytes, key);
+  return bytes;
+}
+
+function addJsonPathKeyBytes(
+  limits: ResolvedJsonStoreLimits,
+  bytes: number,
+  key: JsonKey,
+): number {
+  if (typeof key !== 'string') return bytes;
+  // A UTF-16 code unit contributes at least one byte in UTF-8.
+  enforceJsonLimit(limits, 'maxBytes', bytes + key.length);
+  const total = bytes + utf8Length(key);
+  enforceJsonLimit(limits, 'maxBytes', total);
+  return total;
+}
+
+/** Checks addressability of a normalized replacement at its actual destination. */
+export function checkJsonSubtreePaths(
+  node: JsonNode,
+  path: JsonPath,
+  limits: ResolvedJsonStoreLimits,
+): void {
+  function visit(current: JsonNode, bytes: number): void {
+    if (current.kind === 'leaf') return;
+    for (const [key, child] of current.entries) {
+      visit(child, addJsonPathKeyBytes(limits, bytes, key));
     }
   }
-  enforceJsonLimit(limits, 'maxBytes', bytes);
+  visit(node, checkJsonPath(path, limits));
 }
 
 export function jsonBudget(limits: ResolvedJsonStoreLimits, offset = 0) {

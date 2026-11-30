@@ -55,6 +55,37 @@ try {
 
   const { createRequire } = require('node:module');
   const fromConsumer = createRequire(path.join(consumer, 'package.json'));
+  const installedManifest = fromConsumer.resolve(
+    'key-value-abstract-store/package.json',
+  );
+  const readme = fs.readFileSync(
+    path.join(path.dirname(installedManifest), 'README.md'),
+    'utf8',
+  );
+  const quickstart = /^```ts\r?\n([\s\S]*?)\r?\n```/m.exec(readme);
+  assert.ok(
+    quickstart?.[1],
+    'Expected a TypeScript quickstart in the packaged README',
+  );
+  fs.writeFileSync(path.join(consumer, 'quickstart.mts'), quickstart[1]);
+  run(
+    process.execPath,
+    [
+      path.join(root, 'node_modules/typescript/bin/tsc'),
+      '--strict',
+      '--exactOptionalPropertyTypes',
+      '--target',
+      'es2022',
+      '--module',
+      'nodenext',
+      'quickstart.mts',
+    ],
+    consumer,
+  );
+  assert.equal(
+    run(process.execPath, ['quickstart.mjs'], consumer).trim(),
+    "{ theme: 'dark' }",
+  );
   const pkg = fromConsumer('key-value-abstract-store');
   const legacy = fromConsumer(
     'key-value-abstract-store/implementations/in-memory-json',
@@ -130,6 +161,21 @@ try {
     consumer,
   );
   console.log(`Installed and verified ${packed.filename}`);
+  if (process.argv.includes('--publish')) {
+    execFileSync(
+      npm,
+      [
+        'publish',
+        path.join(consumer, packed.filename),
+        '--registry=https://registry.npmjs.org/',
+        '--access',
+        'public',
+        '--tag',
+        'latest',
+      ],
+      { cwd: root, stdio: 'inherit' },
+    );
+  }
 } catch (error) {
   if (error && typeof error === 'object' && 'stdout' in error) {
     const { stdout } = /** @type {{ stdout?: string }} */ (error);

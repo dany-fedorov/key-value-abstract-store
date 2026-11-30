@@ -1,13 +1,19 @@
 import { KvasError } from '../core/kvas-errors';
 import type { Path } from './types';
 
+// TS 4.7's ES2022 library types Error.cause as Error. Later libraries use
+// unknown, and earlier ES targets omit the property altogether.
+type NativeErrorCause = Required<Error & { cause?: unknown }>['cause'];
+
 /** A write may have committed. Reconcile the stored data before retrying. */
 export class CommitOutcomeUnknownError extends KvasError {
+  readonly cause: NativeErrorCause;
   constructor(
-    readonly cause: unknown,
+    cause: unknown,
     message = 'Commit outcome is unknown. Read the store before retrying.',
   ) {
     super(message);
+    this.cause = cause as NativeErrorCause;
     this.name = 'CommitOutcomeUnknownError';
   }
 }
@@ -71,8 +77,10 @@ export class InvalidNodeError<K = unknown> extends KvasError {
 
 /** Stored data has an invalid or unsupported format. */
 export class StoreFormatError extends KvasError {
-  constructor(message: string, readonly cause?: unknown) {
+  readonly cause?: NativeErrorCause;
+  constructor(message: string, cause?: unknown) {
     super(message);
+    this.cause = cause as NativeErrorCause;
     this.name = 'StoreFormatError';
   }
 }

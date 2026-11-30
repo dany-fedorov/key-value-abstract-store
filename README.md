@@ -13,7 +13,7 @@ console.log(await store.readSnapshot(['users', 'ada'])); // { theme: 'dark' }
 Use the same async TypeScript API with memory in tests and a file, SQLite, PostgreSQL, or DynamoDB in production. The generic tree API supports your own keys, branch metadata, and leaf values. [Generic trees and custom drivers](#generic-trees-and-custom-drivers)
 
 ```sh
-npm install key-value-abstract-store
+npm install key-value-abstract-store@^0.2.0
 ```
 
 ## Examples
@@ -258,3 +258,5 @@ pnpm exec tsc --noEmit -p tsconfig.json
 pnpm run build
 node scripts/check-package.cjs
 ```
+
+To test from a checkout before a release, run `pnpm run build` and `npm pack ./dist`, then install the resulting tarball in your application. For a public release, `npm run publish-me` installs the tarball in a temporary project, compiles and runs the README quickstart, and publishes that same tarball to npm.

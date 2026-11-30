@@ -35,16 +35,19 @@ export interface MemoryTreeCreationOptions<Key, BranchMetadata> {
 interface MemoryPolicy<K, L, B> extends MemoryTreeOptions<K, B> {
   validatePath?(path: Path<K>): void;
   validateKey?(kind: B, key: K, path: Path<K>): void;
-  normalizeInput?(node: Input<K, L, B>, depth: number): Input<K, L, B>;
+  normalizeInput?(node: Input<K, L, B>, path?: Path<K>): Input<K, L, B>;
   onInsert?(kind: B, key: K): B;
   onBlocked?(path: Path<K>): void;
-  allocate?(kind: B | undefined, keys: Iterable<K>, path: Path<K>): K;
+  selectAllocationKey?(maximum: K | null, candidate: K): K | null;
+  allocate?(kind: B | undefined, maximum: K | null, path: Path<K>): K;
 }
 
 type BranchNode<K, L, B> = {
   kind: 'branch';
   branchKind: B;
   children: Map<K, Node<K, L, B>>;
+  /** Undefined after deleting the maximum. Null means no key participates. */
+  maximumAllocationKey: K | null | undefined;
   activeKeyIterators?: number;
 };
 
@@ -58,7 +61,9 @@ export function createMemoryDriver<K, L, B>(
     kind: 'branch',
     branchKind,
     children: new Map(),
+    maximumAllocationKey: null,
   });
+  const selectAllocationKey = policy.selectAllocationKey;
 
   function build(
     input: Input<K, L, B>,
@@ -68,13 +73,20 @@ export function createMemoryDriver<K, L, B>(
     if (ancestors.has(input))
       throw new InvalidNodeError('A branch cannot contain itself');
     ancestors.add(input);
-    const children = new Map<K, Node<K, L, B>>();
+    const node = empty(input.branchKind);
     for (const [key, child] of input.entries) {
-      if (children.has(key)) throw new InvalidNodeError('Duplicate branch key');
-      children.set(key, build(child, ancestors));
+      if (node.children.has(key))
+        throw new InvalidNodeError('Duplicate branch key');
+      node.children.set(key, build(child, ancestors));
+      if (selectAllocationKey) {
+        node.maximumAllocationKey = selectAllocationKey(
+          node.maximumAllocationKey ?? null,
+          key,
+        );
+      }
     }
     ancestors.delete(input);
-    return { kind: 'branch', branchKind: input.branchKind, children };
+    return node;
   }
 
   type Visit = (
@@ -101,9 +113,9 @@ export function createMemoryDriver<K, L, B>(
     };
   }
 
-  function prepare(input: Input<K, L, B>, depth = 0): Node<K, L, B> {
+  function prepare(input: Input<K, L, B>, path?: Path<K>): Node<K, L, B> {
     return build(
-      policy.normalizeInput ? policy.normalizeInput(input, depth) : input,
+      policy.normalizeInput ? policy.normalizeInput(input, path) : input,
     );
   }
 
@@ -123,7 +135,13 @@ export function createMemoryDriver<K, L, B>(
   }
 
   function replace(path: Path<K>, node: Node<K, L, B> | undefined) {
-    const edits: { parent: BranchNode<K, L, B>; key: K; branchKind: B }[] = [];
+    const edits: {
+      parent: BranchNode<K, L, B>;
+      key: K;
+      branchKind: B;
+      changesMembership: boolean;
+      maximumAllocationKey: K | null | undefined;
+    }[] = [];
     let current: Node<K, L, B> | undefined = root;
     for (const [depth, key] of path.entries()) {
       if (current?.kind === 'leaf') policy.onBlocked?.(path.slice(0, depth));
@@ -132,23 +150,50 @@ export function createMemoryDriver<K, L, B>(
           ? current
           : empty(policy.parentKind(path.slice(0, depth), key));
       policy.validateKey?.(parent.branchKind, key, path.slice(0, depth + 1));
-      edits.push({ parent, key, branchKind: parent.branchKind });
       current = parent.children.get(key);
+      const keepsChild = node !== undefined || depth < path.length - 1;
+      edits.push({
+        parent,
+        key,
+        branchKind: parent.branchKind,
+        changesMembership: (current !== undefined) !== keepsChild,
+        maximumAllocationKey: parent.maximumAllocationKey,
+      });
     }
 
     // Finish policy checks before changing any reachable branch.
-    if (policy.onInsert) {
+    if (policy.onInsert || selectAllocationKey) {
       for (let index = edits.length - 1; index >= 0; index--) {
         const edit = edits[index]!;
-        if (node !== undefined || index < edits.length - 1)
+        const addsOrKeepsChild = node !== undefined || index < edits.length - 1;
+        if (addsOrKeepsChild && policy.onInsert) {
           edit.branchKind = policy.onInsert(edit.branchKind, edit.key);
+        }
+        if (
+          selectAllocationKey &&
+          edit.changesMembership &&
+          edit.maximumAllocationKey !== undefined
+        ) {
+          if (addsOrKeepsChild) {
+            edit.maximumAllocationKey = selectAllocationKey(
+              edit.maximumAllocationKey,
+              edit.key,
+            );
+          } else if (edit.maximumAllocationKey === edit.key) {
+            edit.maximumAllocationKey = undefined;
+          }
+        }
       }
     }
     edits.reverse();
     let child = node;
-    for (const { parent, key, branchKind } of edits) {
-      const changesMembership =
-        parent.children.has(key) !== (child !== undefined);
+    for (const {
+      parent,
+      key,
+      branchKind,
+      changesMembership,
+      maximumAllocationKey,
+    } of edits) {
       if (changesMembership && parent.activeKeyIterators) {
         parent.children = new Map(parent.children);
         delete parent.activeKeyIterators;
@@ -156,10 +201,25 @@ export function createMemoryDriver<K, L, B>(
       if (child === undefined) parent.children.delete(key);
       else parent.children.set(key, child);
       parent.branchKind = branchKind;
+      parent.maximumAllocationKey = maximumAllocationKey;
       child = parent;
     }
     if (child === undefined) throw new RootReplacementError();
     root = child;
+  }
+
+  function maximumAllocationKey(parent: BranchNode<K, L, B> | undefined) {
+    if (!parent) return null;
+    if (parent.maximumAllocationKey === undefined) {
+      let maximum: K | null = null;
+      if (selectAllocationKey) {
+        for (const key of parent.children.keys()) {
+          maximum = selectAllocationKey(maximum, key);
+        }
+      }
+      parent.maximumAllocationKey = maximum;
+    }
+    return parent.maximumAllocationKey;
   }
 
   function iterateKeys(branch: BranchNode<K, L, B>): IterableIterator<K> {
@@ -216,7 +276,7 @@ export function createMemoryDriver<K, L, B>(
     },
     set(path: Path<K>, input: Input<K, L, B>): void {
       if (!path.length) throw new RootReplacementError();
-      replace(path, prepare(input, path.length));
+      replace(path, prepare(input, path));
     },
     delete(path: Path<K>): boolean {
       if (!path.length || !find(path)) return false;
@@ -235,10 +295,11 @@ export function createMemoryDriver<K, L, B>(
       const parent = current?.kind === 'branch' ? current : undefined;
       const key = policy.allocate(
         parent?.branchKind,
-        parent?.children.keys() ?? [],
+        maximumAllocationKey(parent),
         path,
       );
-      replace([...path, key], prepare(input, path.length + 1));
+      const destination = [...path, key];
+      replace(destination, prepare(input, destination));
       return key;
     },
   };

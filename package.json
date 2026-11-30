@@ -11,7 +11,7 @@
     "test:sqlite": "jest --config jest.sqlite.config.ts",
     "test:dynamo": "jest --config jest.dynamo.config.ts",
     "build": "node scripts/stage-package.cjs clean && tsc -p ./tsconfig.build.json && tsconfig-replace-paths --project tsconfig.paths.json -s ./src && node scripts/stage-package.cjs",
-    "publish-me": "npm run build && npm publish ./dist",
+    "publish-me": "node scripts/check-package.cjs --publish",
     "build-watch": "chokidar './src/**/*.ts' -c 'npm run build' -i './node_modules/**/*' --initial",
     "tsfile": "ts-node -r tsconfig-paths/register -T"
   },

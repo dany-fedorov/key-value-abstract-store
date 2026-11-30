@@ -76,18 +76,49 @@ export function allocateJsonKey(
   keys: Iterable<JsonKey>,
   path: Path<JsonKey>,
 ): JsonKey {
+  let maximum: string | null = null;
+  if (kind?.type === 'object') {
+    for (const key of keys) maximum = largerCanonicalDecimalKey(maximum, key);
+  }
+  return nextJsonKey(kind, maximum, path);
+}
+
+export function largerCanonicalDecimalKey(
+  maximum: string | null,
+  candidate: JsonKey,
+): string | null {
+  if (typeof candidate !== 'string' || !/^(0|[1-9][0-9]*)$/.test(candidate)) {
+    return maximum;
+  }
+  if (
+    maximum === null ||
+    candidate.length > maximum.length ||
+    (candidate.length === maximum.length && candidate > maximum)
+  ) {
+    return candidate;
+  }
+  return maximum;
+}
+
+export function nextJsonKey(
+  kind: JsonBranch | undefined,
+  maximum: string | null,
+  path: Path<JsonKey>,
+): JsonKey {
   if (!kind) return 0;
   if (kind.type === 'array') {
     if (kind.length === MAX_ARRAY_LENGTH)
       throw new TreePathError(path, 'Array length limit reached', 'array-full');
     return kind.length;
   }
-  let maximum = BigInt(-1);
-  for (const key of keys) {
-    if (typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)) {
-      const candidate = BigInt(key);
-      if (candidate > maximum) maximum = candidate;
-    }
-  }
-  return (maximum + BigInt(1)).toString();
+  if (maximum === null) return '0';
+
+  let digit = maximum.length - 1;
+  while (digit >= 0 && maximum[digit] === '9') digit--;
+  if (digit < 0) return '1' + '0'.repeat(maximum.length);
+  return (
+    maximum.slice(0, digit) +
+    String.fromCharCode(maximum.charCodeAt(digit) + 1) +
+    '0'.repeat(maximum.length - digit - 1)
+  );
 }

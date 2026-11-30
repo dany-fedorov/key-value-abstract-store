@@ -1,5 +1,10 @@
-import { branch, createMemoryJsonStore, leaf } from '../../src';
-import type { JsonObject } from '../../src';
+import {
+  branch,
+  createAsyncMemoryJsonStore,
+  createMemoryJsonStore,
+  leaf,
+} from '../../src';
+import type { JsonBranch, JsonKey, JsonObject, JsonPrimitive } from '../../src';
 
 test('a scoped write counts the whole path and subtree toward the depth limit', () => {
   const store = createMemoryJsonStore({ limits: { maxDepth: 3 } });
@@ -66,6 +71,46 @@ test('generated object keys must be addressable under the same byte limit', () =
     expect.objectContaining({ limit: 'maxBytes', maximum: 4 }),
   );
   expect(store.readSnapshot(['9999'])).toBe(1);
+});
+
+test('scoped subtree replacement keeps every descendant addressable', () => {
+  const store = createMemoryJsonStore({ limits: { maxBytes: 8 } });
+  const view = store.viewAt(['xxxxx']);
+  const subtree = { é: { x: 1 } };
+  view.set([], subtree);
+  expect(store.readSnapshot(['xxxxx', 'é', 'x'])).toBe(1);
+
+  store.set(['xxxxxx'], 0);
+  expect(() => store.viewAt(['xxxxxx']).set([], subtree)).toThrow(
+    expect.objectContaining({ limit: 'maxBytes', maximum: 8 }),
+  );
+  expect(store.readSnapshot(['xxxxxx'])).toBe(0);
+});
+
+test('raw async tree writes budget paths through nested arrays', async () => {
+  const store = createAsyncMemoryJsonStore({ limits: { maxBytes: 8 } });
+  const subtree = branch<JsonKey, JsonPrimitive, JsonBranch>(
+    { type: 'array', length: 1 },
+    [[0, branch({ type: 'object' }, [['é', leaf(1)]])]],
+  );
+  await expect(store.tree.set(['xxxxxxx'], subtree)).rejects.toMatchObject({
+    limit: 'maxBytes',
+    maximum: 8,
+  });
+  expect(await store.readSnapshot()).toEqual({});
+
+  await store.tree.set(['xxxxxx'], subtree);
+  expect(await store.readSnapshot(['xxxxxx', 0, 'é'])).toBe(1);
+});
+
+test('generated insertion charges the actual key against descendant paths', () => {
+  const store = createMemoryJsonStore({ limits: { maxBytes: 9 } });
+  store.set(['aaaa', '9'], 1);
+  expect(() =>
+    store.tree.push(['aaaa'], branch({ type: 'object' }, [['éé', leaf(1)]])),
+  ).toThrow(expect.objectContaining({ limit: 'maxBytes', maximum: 9 }));
+  expect(store.push(['aaaa'], 2)).toBe('10');
+  expect(store.readSnapshot(['aaaa', '10'])).toBe(2);
 });
 
 test('the logical array limit still allows reading absent indexes', () => {

@@ -3,14 +3,16 @@ import { InvalidNodeError } from '../tree/errors';
 import { encodeJson, normalizeJsonNode } from './codec';
 import {
   checkJsonPath,
+  checkJsonSubtreePaths,
   enforceJsonLimit,
   jsonBudget,
   resolveJsonStoreLimits,
 } from './limits';
 import {
-  allocateJsonKey,
   jsonKindAfterInsert,
   jsonParentKind,
+  largerCanonicalDecimalKey,
+  nextJsonKey,
   rejectBlockingScalar,
   validateJsonKey,
   validateJsonPath,
@@ -55,12 +57,21 @@ export function memoryJsonDriver(
       ...(options?.onScalar === 'error'
         ? { onBlocked: rejectBlockingScalar }
         : {}),
-      allocate(kind, keys, path) {
-        const key = allocateJsonKey(kind, keys, path);
+      selectAllocationKey: largerCanonicalDecimalKey,
+      allocate(kind, maximum, path) {
+        const key = nextJsonKey(
+          kind,
+          typeof maximum === 'string' ? maximum : null,
+          path,
+        );
         checkJsonPath([...path, key], limits);
         return key;
       },
-      normalizeInput: (node, depth) => normalizeJsonNode(node, limits, depth),
+      normalizeInput(node, path) {
+        const input = normalizeJsonNode(node, limits, path?.length);
+        if (path !== undefined) checkJsonSubtreePaths(input, path, limits);
+        return input;
+      },
     },
     initial,
   );

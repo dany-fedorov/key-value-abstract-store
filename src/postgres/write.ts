@@ -1,5 +1,6 @@
 import {
   checkJsonPath,
+  checkJsonSubtreePaths,
   enforceJsonLimit,
   resolveJsonStoreLimits,
 } from '../json/limits';
@@ -127,6 +128,7 @@ export function postgresWriter(
       if (!path.length) throw new RootReplacementError();
       checkJsonPath(path, limits);
       const node = normalizeJsonNode(input, limits, path.length);
+      checkJsonSubtreePaths(node, path, limits);
       await write(async (client) => {
         const key = path[path.length - 1] as JsonKey;
         const parent = await ensureBranch(client, path.slice(0, -1), key);
@@ -167,7 +169,7 @@ export function postgresWriter(
           maximum === undefined ? [] : [maximum],
           path,
         );
-        checkJsonPath([...path, key], limits);
+        checkJsonSubtreePaths(node, [...path, key], limits);
         await insertSubtree(client, rootId, parent.id, key, node);
         await inserted(client, parent, key);
         return key;
