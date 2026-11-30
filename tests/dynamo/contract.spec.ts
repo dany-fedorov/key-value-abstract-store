@@ -129,3 +129,49 @@ test.each([
     expect(await observer.get(['queue'])).toEqual(['once']);
   },
 );
+
+test('writes across handles sharing a client avoid redundant conditional requests', async () => {
+  let reads = 0;
+  let writes = 0;
+  const observed = {
+    getItem(input: Parameters<typeof client.getItem>[0]) {
+      reads++;
+      return client.getItem(input);
+    },
+    putItem(input: Parameters<typeof client.putItem>[0]) {
+      writes++;
+      return client.putItem(input);
+    },
+  };
+  const id = randomUUID();
+  const first = await openDynamoJson(observed, table, id);
+  const second = await openDynamoJson(observed, table, id);
+  reads = writes = 0;
+  const keys = await Promise.all([
+    first.push(['queue'], 'one'),
+    second.push(['queue'], 'two'),
+    first.push(['queue'], 'three'),
+    second.push(['queue'], 'four'),
+  ]);
+  expect(keys).toEqual([0, 1, 2, 3]);
+  expect({ reads, writes }).toEqual({ reads: 4, writes: 4 });
+});
+
+test('a full local document queue rejects before a request and reopens after completion', async () => {
+  const store = await openOrCreateDynamoDbJsonStore(client, {
+    tableName: table,
+    documentId: randomUUID(),
+    maxQueuedWrites: 0,
+  });
+
+  const first = store.insertChildWithGeneratedKey(['queue'], 'first');
+  await expect(
+    store.insertChildWithGeneratedKey(['queue'], 'excess'),
+  ).rejects.toMatchObject({
+    name: 'DynamoWriteQueueFullError',
+    maxQueuedWrites: 0,
+  });
+  expect(await first).toBe(0);
+  expect(await store.insertChildWithGeneratedKey(['queue'], 'next')).toBe(1);
+  expect(await store.readSnapshot(['queue'])).toEqual(['first', 'next']);
+});

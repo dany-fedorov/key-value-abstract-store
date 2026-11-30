@@ -2,6 +2,12 @@ import { createMemoryDriver } from '../tree/memory';
 import { InvalidNodeError } from '../tree/errors';
 import { encodeJson, normalizeJsonNode } from './codec';
 import {
+  checkJsonPath,
+  enforceJsonLimit,
+  jsonBudget,
+  resolveJsonStoreLimits,
+} from './limits';
+import {
   allocateJsonKey,
   jsonKindAfterInsert,
   jsonParentKind,
@@ -29,8 +35,9 @@ export function memoryJsonDriver(
   options?: JsonOptions,
   snapshot?: JsonNode,
 ): SyncJsonDriver {
+  const limits = resolveJsonStoreLimits(options?.limits);
   const seed = snapshot === undefined ? options?.initial : undefined;
-  const initial = seed === undefined ? snapshot : encodeJson(seed);
+  const initial = seed === undefined ? snapshot : encodeJson(seed, limits);
   if (initial?.kind === 'leaf')
     throw new InvalidNodeError('A JSON root must be an object or an array');
   const driver = createMemoryDriver<JsonKey, JsonPrimitive, JsonBranch>(
@@ -39,54 +46,93 @@ export function memoryJsonDriver(
       parentKind: jsonParentKind,
       validatePath: validateJsonPath,
       validateKey: validateJsonKey,
-      onInsert: jsonKindAfterInsert,
+      onInsert(kind, key) {
+        const updated = jsonKindAfterInsert(kind, key);
+        if (updated.type === 'array')
+          enforceJsonLimit(limits, 'maxArrayLength', updated.length);
+        return updated;
+      },
       ...(options?.onScalar === 'error'
         ? { onBlocked: rejectBlockingScalar }
         : {}),
-      allocate: allocateJsonKey,
-      normalizeInput: normalizeJsonNode,
+      allocate(kind, keys, path) {
+        const key = allocateJsonKey(kind, keys, path);
+        checkJsonPath([...path, key], limits);
+        return key;
+      },
+      normalizeInput: (node, depth) => normalizeJsonNode(node, limits, depth),
     },
     initial,
   );
   return {
-    ...driver,
     inspect(path) {
+      checkJsonPath(path, limits);
       const node = driver.inspect(path);
       return node.kind === 'branch'
         ? { ...node, branchKind: { ...node.branchKind } }
         : node;
+    },
+    keys(path) {
+      checkJsonPath(path, limits);
+      const budget = jsonBudget(limits);
+      return driver.keys(path, (key) => budget.visit(0, key));
+    },
+    readSubtree(path) {
+      checkJsonPath(path, limits);
+      const budget = jsonBudget(limits, path.length);
+      return driver.readSubtree(path, (node, depth, key) => {
+        budget.visit(depth, key);
+        if (node.kind === 'leaf') budget.scalar(node.value);
+        else if (node.branchKind.type === 'array')
+          budget.array(node.branchKind.length);
+      });
+    },
+    set(path, input) {
+      checkJsonPath(path, limits);
+      driver.set(path, input);
+    },
+    delete(path) {
+      checkJsonPath(path, limits);
+      return driver.delete(path);
+    },
+    push(path, input) {
+      checkJsonPath(path, limits);
+      return driver.push(path, input);
     },
   };
 }
 
 /** @deprecated Use createMemoryJsonStore. This factory replaces blocking scalars by default. */
 export function memoryJson(options?: JsonOptions): SyncJsonStoreView {
-  return syncJsonView(memoryJsonDriver(options));
+  return syncJsonView(memoryJsonDriver(options), options?.limits);
 }
 
 /** @deprecated Use createAsyncMemoryJsonStore. This factory replaces blocking scalars by default. */
 export function memoryJsonAsync(options?: JsonOptions): AsyncJsonStoreView {
   const driver = memoryJsonDriver(options);
-  return asyncJsonView({
-    async inspect(path) {
-      return driver.inspect(path);
+  return asyncJsonView(
+    {
+      async inspect(path) {
+        return driver.inspect(path);
+      },
+      async *keys(path) {
+        yield* driver.keys(path);
+      },
+      async readSubtree(path) {
+        return driver.readSubtree(path);
+      },
+      async set(path, node) {
+        driver.set(path, node);
+      },
+      async delete(path) {
+        return driver.delete(path);
+      },
+      async push(path, node) {
+        return driver.push(path, node);
+      },
     },
-    async *keys(path) {
-      yield* driver.keys(path);
-    },
-    async readSubtree(path) {
-      return driver.readSubtree(path);
-    },
-    async set(path, node) {
-      driver.set(path, node);
-    },
-    async delete(path) {
-      return driver.delete(path);
-    },
-    async push(path, node) {
-      return driver.push(path, node);
-    },
-  });
+    options?.limits,
+  );
 }
 
 /** Creates a synchronous memory store that rejects writes blocked by a scalar by default. */

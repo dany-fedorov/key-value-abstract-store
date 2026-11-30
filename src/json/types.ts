@@ -4,6 +4,7 @@ import type {
 } from '../implementations/in-memory-json/kvas-in-memory-json-types';
 import type { Input } from '../tree/types';
 import type { Path } from '../tree/types';
+import type { JsonStoreLimits } from './limits';
 
 export type { JsonPrimitive, JsonValue };
 export type JsonKey = string | number;
@@ -29,6 +30,7 @@ export type JsonNode = Input<JsonKey, JsonPrimitive, JsonBranch>;
 export interface JsonOptions {
   initial?: JsonContainerInput | undefined;
   onScalar?: 'replace' | 'error' | undefined;
+  limits?: JsonStoreLimits | undefined;
 }
 
 /** Options for the explicitly named JSON store factories. */
@@ -41,6 +43,8 @@ export interface JsonStoreOptions {
   seedIfMissing?: JsonContainerInput | undefined;
   /** How a write handles a scalar that blocks its path. Defaults to rejection. */
   whenScalarBlocksWrite?: 'reject' | 'replace' | undefined;
+  /** Bounds input, subtree reads, and key enumeration. */
+  limits?: JsonStoreLimits | undefined;
 }
 
 export function toJsonOptions(options?: JsonStoreOptions): JsonOptions {
@@ -62,5 +66,6 @@ export function toJsonOptions(options?: JsonStoreOptions): JsonOptions {
       return options?.seedIfMissing;
     },
     onScalar: behavior === 'replace' ? 'replace' : 'error',
+    limits: options?.limits,
   };
 }

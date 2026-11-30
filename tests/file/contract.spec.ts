@@ -1,8 +1,14 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { constants, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import fs = require('node:fs/promises');
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FileCommitError, openFileJson } from '../../src';
+import {
+  FileCommitError,
+  openFileJson,
+  openOrCreateFileJsonStore,
+  StoreFormatError,
+} from '../../src';
 import { jsonContract } from '../contracts/json';
 
 let directory: string;
@@ -50,9 +56,112 @@ test('busy locks and malformed snapshots leave the file intact', async () => {
   expect(await readFile(damaged, 'utf8')).toBe('broken snapshot');
 });
 
+test('snapshot reads validate the opened descriptor before reading', async () => {
+  const path = join(directory, 'state.json');
+  const store = await openFileJson(path, { initial: { value: 1 } });
+  const resolved = await realpath(path);
+  const open = fs.open;
+  const directoryStats = await fs.stat(directory);
+  const opened = jest.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === resolved) {
+      jest.spyOn(handle, 'stat').mockResolvedValue(directoryStats);
+    }
+    return handle;
+  });
+  try {
+    await expect(store.get(['value'])).rejects.toBeInstanceOf(StoreFormatError);
+  } finally {
+    opened.mockRestore();
+  }
+});
+
+test('snapshot reads use non-following and nonblocking flags where available', async () => {
+  const path = join(directory, 'state.json');
+  const store = await openFileJson(path, { initial: { value: 1 } });
+  const resolved = await realpath(path);
+  const opened = jest.spyOn(fs, 'open');
+  try {
+    await expect(store.get(['value'])).resolves.toBe(1);
+    expect(opened).toHaveBeenCalledWith(
+      resolved,
+      constants.O_RDONLY |
+        (constants.O_NOFOLLOW ?? 0) |
+        (constants.O_NONBLOCK ?? 0),
+    );
+  } finally {
+    opened.mockRestore();
+  }
+});
+
+test('oversized file snapshots are rejected before any file contents are read', async () => {
+  const path = join(directory, 'state.json');
+  const store = await openOrCreateFileJsonStore(path, {
+    seedIfMissing: { value: 1 },
+    limits: { maxBytes: 128 },
+  });
+  const resolved = await realpath(path);
+  const snapshot = await readFile(path, 'utf8');
+  await writeFile(path, snapshot.padEnd(129));
+  const open = fs.open;
+  let read: jest.SpyInstance | undefined;
+  const opened = jest.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === resolved) {
+      read = jest.spyOn(handle, 'read');
+    }
+    return handle;
+  });
+  try {
+    await expect(store.get([])).rejects.toMatchObject({
+      name: 'JsonStoreLimitError',
+    });
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    opened.mockRestore();
+  }
+});
+
+test('file reads enforce the byte limit when descriptor size underreports content', async () => {
+  const path = join(directory, 'state.json');
+  const store = await openOrCreateFileJsonStore(path, {
+    seedIfMissing: { value: 1 },
+    limits: { maxBytes: 128 },
+  });
+  const resolved = await realpath(path);
+  const originalStats = await fs.stat(path);
+  const snapshot = await readFile(path, 'utf8');
+  await writeFile(path, snapshot.padEnd(128));
+  await expect(store.get(['value'])).resolves.toBe(1);
+  await writeFile(path, snapshot.padEnd(1024));
+
+  const open = fs.open;
+  let read: jest.SpyInstance<Promise<{ bytesRead: number }>> | undefined;
+  const opened = jest.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === resolved) {
+      jest.spyOn(handle, 'stat').mockResolvedValue(originalStats);
+      read = jest.spyOn(handle, 'read');
+    }
+    return handle;
+  });
+  try {
+    await expect(store.get([])).rejects.toMatchObject({
+      name: 'JsonStoreLimitError',
+    });
+    const reads = await Promise.all(
+      read!.mock.results.map(({ value }) => value),
+    );
+    expect(reads.reduce((total, { bytesRead }) => total + bytesRead, 0)).toBe(
+      129,
+    );
+  } finally {
+    opened.mockRestore();
+  }
+});
+
 test('lock cleanup after a missing delete does not report an uncertain write', async () => {
   const store = await openFileJson(join(directory, 'state.json'));
-  const fs = require('node:fs/promises') as typeof import('node:fs/promises');
   const original = fs.rmdir;
   const failure = new Error('lock release failed');
   const failing = jest
@@ -76,7 +185,6 @@ testDirectorySync(
     const path = join(directory, 'state.json');
     const store = await openFileJson(path);
     const parent = await realpath(directory);
-    const fs = require('node:fs/promises') as typeof import('node:fs/promises');
     const original = fs.open;
     const failing = jest.spyOn(fs, 'open').mockImplementation((...args) => {
       if (args[0] === parent)

@@ -95,22 +95,17 @@ function inPathSync<
   defaultForKeyInside: KTP['Key'] | undefined,
   cb: (m: KM) => T,
 ): T {
-  if (path.length === 0) {
+  const targetPath = sliceLast ? path.slice(0, -1) : path;
+  if (targetPath.length === 0) {
     return cb(map);
   }
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
   // @ts-expect-error
-  const { lastFoundMapProp } = ops.queryPath(map, path).sync();
-  if (
-    lastFoundMapProp.path.length ===
-    (!sliceLast ? path.length : path.length - 1)
-  ) {
+  const { lastFoundMapProp } = ops.queryPath(map, targetPath).sync();
+  if (lastFoundMapProp.path.length === targetPath.length) {
     return cb(lastFoundMapProp.value);
   }
-  const pathToCreateMapsIn = path.slice(
-    lastFoundMapProp.path.length,
-    !sliceLast ? path.length : path.length - 1,
-  );
+  const pathToCreateMapsIn = targetPath.slice(lastFoundMapProp.path.length);
   let curMap: KM = lastFoundMapProp.value;
   for (let i = 0; i < pathToCreateMapsIn.length; i++) {
     const pathSegment = pathToCreateMapsIn[i];
@@ -145,34 +140,27 @@ async function inPathAsync<
   defaultForKeyInside: KTP['Key'] | undefined,
   cb: (m: KM) => Promise<T>,
 ): Promise<T> {
-  if (path.length === 0) {
+  const targetPath = sliceLast ? path.slice(0, -1) : path;
+  if (targetPath.length === 0) {
     return cb(map);
   }
-  const { lastFoundMapProp } = await ops.queryPath(map, path).promise();
-  if (
-    lastFoundMapProp.path.length ===
-    (!sliceLast ? path.length : path.length - 1)
-  ) {
+  const { lastFoundMapProp } = await ops.queryPath(map, targetPath).promise();
+  if (lastFoundMapProp.path.length === targetPath.length) {
     return cb(lastFoundMapProp.value);
   }
-  const pathToCreateMapsIn = path.slice(
-    lastFoundMapProp.path.length,
-    !sliceLast ? path.length : path.length - 1,
-  );
+  const pathToCreateMapsIn = targetPath.slice(lastFoundMapProp.path.length);
   let curMap: KM = lastFoundMapProp.value;
   for (let i = 0; i < pathToCreateMapsIn.length; i++) {
     const pathSegment = pathToCreateMapsIn[i];
     const nextPathSegment = path[lastFoundMapProp.path.length + i + 1];
-    const newMap = (
-      ops.createMap({
+    const newMap = await ops
+      .createMap({
         forHostKey: pathSegment,
         forKeyInside:
           nextPathSegment !== undefined ? nextPathSegment : defaultForKeyInside,
-      }) as KvasSyncResult<KM>
-    ).sync();
-    (
-      curMap.setKey(pathSegment, newMap) as KvasSyncResult<KvasMapSetKeyResult>
-    ).sync();
+      })
+      .promise();
+    await curMap.setKey(pathSegment, newMap).promise();
     curMap = newMap;
   }
   return cb(curMap);
@@ -428,9 +416,13 @@ export abstract class KvasMapOperations<
           found: false,
         };
       }
-      return await lastFoundMapProp.value
-        .deleteKey(path[path.length - 1] as KTP['Key'])
-        .promise();
+      const key = path[path.length - 1] as KTP['Key'];
+      if (prop.type === KvasValueType.MAP) {
+        const parent = await this.queryPath(map, path.slice(0, -1)).promise();
+        if (parent.prop?.type !== KvasValueType.MAP) return { found: false };
+        return (parent.prop.value as KM).deleteKey(key).promise();
+      }
+      return lastFoundMapProp.value.deleteKey(key).promise();
     };
     return {
       sync,

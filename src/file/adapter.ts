@@ -1,18 +1,21 @@
 import { FileCommitError, FileLockTimeoutError } from '../json/backend-errors';
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import {
   lstat,
   mkdir,
   open,
-  readFile,
   realpath,
   rename,
   rmdir,
   unlink,
 } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { StringDecoder } from 'node:string_decoder';
 import { setTimeout } from 'node:timers/promises';
+import { JsonStoreLimitError, resolveJsonStoreLimits } from '../json/limits';
 import {
   asyncSnapshotJson,
   loadSnapshot,
@@ -31,8 +34,37 @@ export interface FileJsonOptions extends JsonOptions {
 
 export { FileCommitError, FileLockTimeoutError } from '../json/backend-errors';
 
+const SNAPSHOT_READ_FLAGS =
+  constants.O_RDONLY |
+  (constants.O_NOFOLLOW ?? 0) |
+  (constants.O_NONBLOCK ?? 0);
+
 function hasCode(error: unknown, code: string): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === code;
+}
+
+async function readSnapshot(
+  handle: FileHandle,
+  maxBytes: number,
+): Promise<string> {
+  const stats = await handle.stat();
+  if (!stats.isFile())
+    throw new StoreFormatError('KVAS snapshot path must be a regular file');
+  if (stats.size > maxBytes)
+    throw new JsonStoreLimitError('maxBytes', maxBytes);
+
+  const chunk = Buffer.allocUnsafe(Math.min(maxBytes + 1, 64 * 1024));
+  const decoder = new StringDecoder('utf8');
+  let bytes = 0;
+  let snapshot = '';
+  for (;;) {
+    const length = Math.min(chunk.length, maxBytes - bytes + 1);
+    const { bytesRead } = await handle.read(chunk, 0, length, null);
+    if (!bytesRead) return snapshot + decoder.end();
+    bytes += bytesRead;
+    if (bytes > maxBytes) throw new JsonStoreLimitError('maxBytes', maxBytes);
+    snapshot += decoder.write(chunk.subarray(0, bytesRead));
+  }
 }
 
 async function withLock<T>(
@@ -115,18 +147,28 @@ export async function openFileJson(
   if (!Number.isFinite(timeout) || timeout < 0)
     throw new RangeError('lockTimeoutMs must be a nonnegative finite number');
   const onScalar = options?.onScalar;
+  const limits = resolveJsonStoreLimits(options?.limits);
   const requested = resolve(filename);
   const path = join(await realpath(dirname(requested)), basename(requested));
   const lock = path + '.kvas-lock';
 
   async function readIfPresent() {
+    let handle: FileHandle;
     try {
       if (!(await lstat(path)).isFile())
         throw new StoreFormatError('KVAS snapshot path must be a regular file');
-      return await readFile(path, 'utf8');
+      handle = await open(path, SNAPSHOT_READ_FLAGS);
     } catch (error) {
       if (hasCode(error, 'ENOENT')) return undefined;
+      if (hasCode(error, 'ELOOP')) {
+        throw new StoreFormatError('KVAS snapshot path must be a regular file');
+      }
       throw error;
+    }
+    try {
+      return await readSnapshot(handle, limits.maxBytes);
+    } finally {
+      await handle.close();
     }
   }
   async function read() {
@@ -138,14 +180,17 @@ export async function openFileJson(
 
   const existing = await readIfPresent();
   if (existing !== undefined) {
-    loadSnapshot(existing, onScalar);
+    loadSnapshot(existing, onScalar, limits);
   } else {
     await withLock(lock, timeout, async (markWritten) => {
       const current = await readIfPresent();
       if (current === undefined) {
-        await replaceFile(path, seedSnapshot(options));
+        await replaceFile(
+          path,
+          seedSnapshot({ initial: options?.initial, limits }),
+        );
         markWritten();
-      } else loadSnapshot(current, onScalar);
+      } else loadSnapshot(current, onScalar, limits);
     });
   }
 
@@ -161,6 +206,7 @@ export async function openFileJson(
         return result;
       }),
     onScalar,
+    limits,
   );
 }
 

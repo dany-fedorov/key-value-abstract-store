@@ -1,6 +1,8 @@
 import { InvalidNodeError } from '../tree/errors';
 import { branch, leaf } from '../tree/types';
 import { isArrayIndex, MAX_ARRAY_LENGTH } from './policy';
+import { enforceJsonLimit, jsonBudget, resolveJsonStoreLimits } from './limits';
+import type { ResolvedJsonStoreLimits } from './limits';
 import type {
   JsonBranch,
   JsonKey,
@@ -32,17 +34,27 @@ function visitChild<T>(
   }
 }
 
-export function encodeJson(value: unknown): JsonNode {
+export function encodeJson(
+  value: unknown,
+  limits: ResolvedJsonStoreLimits = resolveJsonStoreLimits(),
+  offset = 0,
+): JsonNode {
   const ancestors = new Set<object>();
+  const budget = jsonBudget(limits, offset);
   function visit(current: unknown, path: JsonKey[]): JsonNode {
-    if (!current || typeof current !== 'object')
-      return leaf(scalar(current, path));
+    budget.visit(path.length, path[path.length - 1]);
+    if (!current || typeof current !== 'object') {
+      const value = scalar(current, path);
+      budget.scalar(value);
+      return leaf(value);
+    }
     if (ancestors.has(current))
       throw new InvalidNodeError('A JSON value cannot contain itself', path);
     ancestors.add(current);
     let result: JsonNode;
     if (Array.isArray(current)) {
       const length = current.length;
+      budget.array(length);
       const entries: [JsonKey, JsonNode][] = [];
       for (const key of Object.getOwnPropertyNames(current)) {
         const index = Number(key);
@@ -55,13 +67,20 @@ export function encodeJson(value: unknown): JsonNode {
       if (prototype !== Object.prototype && prototype !== null) {
         throw new InvalidNodeError('Expected a plain JSON object', path);
       }
-      result = branch(
-        { type: 'object' },
-        Object.entries(current).map(([key, child]) => [
+      const entries: [JsonKey, JsonNode][] = [];
+      for (const key in current) {
+        if (!Object.prototype.hasOwnProperty.call(current, key)) continue;
+        entries.push([
           key,
-          visitChild(key, child, path, visit),
-        ]),
-      );
+          visitChild(
+            key,
+            (current as Record<string, unknown>)[key],
+            path,
+            visit,
+          ),
+        ]);
+      }
+      result = branch({ type: 'object' }, entries);
     }
     ancestors.delete(current);
     return result;
@@ -82,10 +101,20 @@ export function decodeJson(node: JsonNode): JsonValue {
   );
 }
 
-export function normalizeJsonNode(node: JsonNode): JsonNode {
+export function normalizeJsonNode(
+  node: JsonNode,
+  limits: ResolvedJsonStoreLimits = resolveJsonStoreLimits(),
+  offset = 0,
+): JsonNode {
   const ancestors = new Set<JsonNode>();
+  const budget = jsonBudget(limits, offset);
   function visit(current: JsonNode, path: JsonKey[]): JsonNode {
-    if (current?.kind === 'leaf') return leaf(scalar(current.value, path));
+    budget.visit(path.length, path[path.length - 1]);
+    if (current?.kind === 'leaf') {
+      const value = scalar(current.value, path);
+      budget.scalar(value);
+      return leaf(value);
+    }
     if (current?.kind !== 'branch' || !Array.isArray(current.entries)) {
       throw new InvalidNodeError('Expected a tree branch or leaf', path);
     }
@@ -100,11 +129,13 @@ export function normalizeJsonNode(node: JsonNode): JsonNode {
       kind.length >= 0 &&
       kind.length <= MAX_ARRAY_LENGTH
     ) {
+      budget.array(kind.length);
       copy = { type: 'array', length: kind.length === 0 ? 0 : kind.length };
     } else {
       throw new InvalidNodeError('Invalid JSON branch kind', path);
     }
     ancestors.add(current);
+    enforceJsonLimit(limits, 'maxNodes', current.entries.length + 1);
     const seen = new Set<JsonKey>();
     const entries = Array.from(current.entries, (entry) => {
       if (!Array.isArray(entry) || entry.length !== 2)

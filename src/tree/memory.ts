@@ -35,7 +35,7 @@ export interface MemoryTreeCreationOptions<Key, BranchMetadata> {
 interface MemoryPolicy<K, L, B> extends MemoryTreeOptions<K, B> {
   validatePath?(path: Path<K>): void;
   validateKey?(kind: B, key: K, path: Path<K>): void;
-  normalizeInput?(node: Input<K, L, B>): Input<K, L, B>;
+  normalizeInput?(node: Input<K, L, B>, depth: number): Input<K, L, B>;
   onInsert?(kind: B, key: K): B;
   onBlocked?(path: Path<K>): void;
   allocate?(kind: B | undefined, keys: Iterable<K>, path: Path<K>): K;
@@ -45,6 +45,7 @@ type BranchNode<K, L, B> = {
   kind: 'branch';
   branchKind: B;
   children: Map<K, Node<K, L, B>>;
+  activeKeyIterators?: number;
 };
 
 type Node<K, L, B> = { kind: 'leaf'; value: L } | BranchNode<K, L, B>;
@@ -76,20 +77,34 @@ export function createMemoryDriver<K, L, B>(
     return { kind: 'branch', branchKind: input.branchKind, children };
   }
 
-  function toInput(node: Node<K, L, B>): Input<K, L, B> {
+  type Visit = (
+    node: Exclude<Inspection<L, B>, { kind: 'missing' }>,
+    depth: number,
+    key?: K,
+  ) => void;
+
+  function toInput(
+    node: Node<K, L, B>,
+    visit?: Visit,
+    depth = 0,
+    key?: K,
+  ): Input<K, L, B> {
+    visit?.(node, depth, key);
     if (node.kind === 'leaf') return { kind: 'leaf', value: node.value };
     return {
       kind: 'branch',
       branchKind: node.branchKind,
       entries: Array.from(node.children, ([key, child]) => [
         key,
-        toInput(child),
+        toInput(child, visit, depth + 1, key),
       ]),
     };
   }
 
-  function prepare(input: Input<K, L, B>): Node<K, L, B> {
-    return build(policy.normalizeInput ? policy.normalizeInput(input) : input);
+  function prepare(input: Input<K, L, B>, depth = 0): Node<K, L, B> {
+    return build(
+      policy.normalizeInput ? policy.normalizeInput(input, depth) : input,
+    );
   }
 
   let root = initial ? prepare(initial) : empty(policy.rootKind);
@@ -108,35 +123,69 @@ export function createMemoryDriver<K, L, B>(
   }
 
   function replace(path: Path<K>, node: Node<K, L, B> | undefined) {
-    function update(
-      current: Node<K, L, B> | undefined,
-      depth: number,
-    ): Node<K, L, B> | undefined {
-      if (depth === path.length) return node;
-      const key = path[depth] as K;
-      const prefix = path.slice(0, depth);
-      if (current?.kind === 'leaf') policy.onBlocked?.(prefix);
-      const parent =
+    const edits: { parent: BranchNode<K, L, B>; key: K; branchKind: B }[] = [];
+    let current: Node<K, L, B> | undefined = root;
+    for (const [depth, key] of path.entries()) {
+      if (current?.kind === 'leaf') policy.onBlocked?.(path.slice(0, depth));
+      const parent: BranchNode<K, L, B> =
         current?.kind === 'branch'
           ? current
-          : empty(policy.parentKind(prefix, key));
+          : empty(policy.parentKind(path.slice(0, depth), key));
       policy.validateKey?.(parent.branchKind, key, path.slice(0, depth + 1));
-      const child = update(parent.children.get(key), depth + 1);
-      const children = new Map(parent.children);
-      if (child === undefined) {
-        children.delete(key);
-        return { ...parent, children };
-      }
-      children.set(key, child);
-      const branchKind = policy.onInsert
-        ? policy.onInsert(parent.branchKind, key)
-        : parent.branchKind;
-      return { kind: 'branch', children, branchKind };
+      edits.push({ parent, key, branchKind: parent.branchKind });
+      current = parent.children.get(key);
     }
 
-    const updated = update(root, 0);
-    if (!updated) throw new RootReplacementError();
-    root = updated;
+    // Finish policy checks before changing any reachable branch.
+    if (policy.onInsert) {
+      for (let index = edits.length - 1; index >= 0; index--) {
+        const edit = edits[index]!;
+        if (node !== undefined || index < edits.length - 1)
+          edit.branchKind = policy.onInsert(edit.branchKind, edit.key);
+      }
+    }
+    edits.reverse();
+    let child = node;
+    for (const { parent, key, branchKind } of edits) {
+      const changesMembership =
+        parent.children.has(key) !== (child !== undefined);
+      if (changesMembership && parent.activeKeyIterators) {
+        parent.children = new Map(parent.children);
+        delete parent.activeKeyIterators;
+      }
+      if (child === undefined) parent.children.delete(key);
+      else parent.children.set(key, child);
+      parent.branchKind = branchKind;
+      child = parent;
+    }
+    if (child === undefined) throw new RootReplacementError();
+    root = child;
+  }
+
+  function iterateKeys(branch: BranchNode<K, L, B>): IterableIterator<K> {
+    const children = branch.children;
+    const keys = children.keys();
+    branch.activeKeyIterators = (branch.activeKeyIterators ?? 0) + 1;
+    let closed = false;
+
+    function close(): IteratorResult<K> {
+      if (!closed && branch.children === children && branch.activeKeyIterators)
+        branch.activeKeyIterators--;
+      closed = true;
+      return { done: true, value: undefined };
+    }
+
+    return {
+      [Symbol.iterator]() {
+        return this;
+      },
+      next() {
+        if (closed) return close();
+        const key = keys.next();
+        return key.done ? close() : key;
+      },
+      return: close,
+    };
   }
 
   return {
@@ -146,7 +195,7 @@ export function createMemoryDriver<K, L, B>(
       if (node.kind === 'leaf') return { kind: 'leaf', value: node.value };
       return { kind: 'branch', branchKind: node.branchKind };
     },
-    keys(path: Path<K>): Iterable<K> {
+    keys(path: Path<K>, visit?: (key: K) => void): Iterable<K> {
       const node = find(path);
       if (!node) return [];
       if (node.kind === 'leaf')
@@ -155,15 +204,19 @@ export function createMemoryDriver<K, L, B>(
           'Cannot enumerate a leaf',
           'not-a-branch',
         );
-      return node.children.keys();
+      if (!visit) return iterateKeys(node);
+      return Array.from(node.children.keys(), (key) => {
+        visit(key);
+        return key;
+      }).values();
     },
-    readSubtree(path: Path<K>): Input<K, L, B> | undefined {
+    readSubtree(path: Path<K>, visit?: Visit): Input<K, L, B> | undefined {
       const node = find(path);
-      return node && toInput(node);
+      return node && toInput(node, visit);
     },
     set(path: Path<K>, input: Input<K, L, B>): void {
       if (!path.length) throw new RootReplacementError();
-      replace(path, prepare(input));
+      replace(path, prepare(input, path.length));
     },
     delete(path: Path<K>): boolean {
       if (!path.length || !find(path)) return false;
@@ -185,7 +238,7 @@ export function createMemoryDriver<K, L, B>(
         parent?.children.keys() ?? [],
         path,
       );
-      replace([...path, key], prepare(input));
+      replace([...path, key], prepare(input, path.length + 1));
       return key;
     },
   };

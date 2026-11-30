@@ -10,6 +10,8 @@ import type {
   NodeInspection,
 } from '../tree/types';
 import { decodeJson, encodeJson } from './codec';
+import { checkJsonPath, resolveJsonStoreLimits } from './limits';
+import type { JsonStoreLimits } from './limits';
 import type {
   JsonBranch,
   JsonBranchMetadata,
@@ -57,7 +59,7 @@ export interface SyncJsonStoreView extends SyncJsonStore {
   inspectNode(
     path?: JsonPath,
   ): NodeInspection<JsonPrimitive, JsonBranchMetadata>;
-  /** Iterates immediate present keys in unspecified order. Close or exhaust remote iterators.
+  /** Iterates immediate present keys in unspecified order.
    * @throws TreePathError when the selected node is a leaf or a segment is incompatible.
    */
   childKeys(path?: JsonPath): Iterable<JsonKey>;
@@ -70,7 +72,11 @@ export interface SyncJsonDriver
   readSubtree(path: JsonPath): JsonNode | undefined;
 }
 
-export function syncJsonView(driver: SyncJsonDriver): SyncJsonStoreView {
+export function syncJsonView(
+  driver: SyncJsonDriver,
+  options?: JsonStoreLimits,
+): SyncJsonStoreView {
+  const limits = resolveJsonStoreLimits(options);
   function view(
     tree: SyncJsonStoreView['tree'],
     prefix: JsonPath,
@@ -88,7 +94,11 @@ export function syncJsonView(driver: SyncJsonDriver): SyncJsonStoreView {
       value: JsonInput,
     ) => {
       const absolute = [...prefix, ...parentPath];
-      return driver.push(absolute, encodeJson(value));
+      checkJsonPath(absolute, limits);
+      return driver.push(
+        absolute,
+        encodeJson(value, limits, absolute.length + 1),
+      );
     };
     return {
       tree,
@@ -104,7 +114,8 @@ export function syncJsonView(driver: SyncJsonDriver): SyncJsonStoreView {
       set(path, value) {
         const absolute = [...prefix, ...path];
         if (!absolute.length) throw new RootReplacementError();
-        return driver.set(absolute, encodeJson(value));
+        checkJsonPath(absolute, limits);
+        return driver.set(absolute, encodeJson(value, limits, absolute.length));
       },
       delete(path) {
         return driver.delete([...prefix, ...path]);
@@ -150,7 +161,7 @@ export interface AsyncJsonStoreView extends AsyncJsonStore {
   inspectNode(
     path?: JsonPath,
   ): Promise<NodeInspection<JsonPrimitive, JsonBranchMetadata>>;
-  /** Iterates immediate present keys in unspecified order. Close or exhaust remote iterators.
+  /** Iterates immediate present keys in unspecified order.
    * @throws TreePathError when the selected node is a leaf or a segment is incompatible.
    */
   childKeys(path?: JsonPath): AsyncIterable<JsonKey>;
@@ -166,7 +177,11 @@ export interface AsyncJsonDriver
   readSubtree(path: JsonPath): Promise<JsonNode | undefined>;
 }
 
-export function asyncJsonView(driver: AsyncJsonDriver): AsyncJsonStoreView {
+export function asyncJsonView(
+  driver: AsyncJsonDriver,
+  options?: JsonStoreLimits,
+): AsyncJsonStoreView {
+  const limits = resolveJsonStoreLimits(options);
   function view(
     tree: AsyncJsonStoreView['tree'],
     prefix: JsonPath,
@@ -184,7 +199,11 @@ export function asyncJsonView(driver: AsyncJsonDriver): AsyncJsonStoreView {
       value: JsonInput,
     ) => {
       const absolute = [...prefix, ...parentPath];
-      return driver.push(absolute, encodeJson(value));
+      checkJsonPath(absolute, limits);
+      return driver.push(
+        absolute,
+        encodeJson(value, limits, absolute.length + 1),
+      );
     };
     return {
       tree,
@@ -200,7 +219,8 @@ export function asyncJsonView(driver: AsyncJsonDriver): AsyncJsonStoreView {
       async set(path, value) {
         const absolute = [...prefix, ...path];
         if (!absolute.length) throw new RootReplacementError();
-        return driver.set(absolute, encodeJson(value));
+        checkJsonPath(absolute, limits);
+        return driver.set(absolute, encodeJson(value, limits, absolute.length));
       },
       async delete(path) {
         return driver.delete([...prefix, ...path]);

@@ -60,12 +60,15 @@ export function storedScalar(encoded: string | null): JsonPrimitive {
   throw new StoreFormatError('KVAS leaf payload is not a JSON scalar');
 }
 
+/** Metadata used by write traversal. Reading an old payload is unnecessary for replacement. */
+const metadataColumns =
+  'id::text, parent_id::text, NULL::text AS segment, tag, NULL::text AS payload, array_length::text';
 export async function rootNode(
   client: PostgresClient,
   rootId: string,
 ): Promise<NodeRow> {
   const result = await client.query(
-    `SELECT ${NODE_COLUMNS} FROM kvas.nodes WHERE root_id = $1 AND parent_id IS NULL`,
+    `SELECT ${metadataColumns} FROM kvas.nodes WHERE root_id = $1 AND parent_id IS NULL`,
     [rootId],
   );
   const row = result.rows[0];
@@ -81,7 +84,7 @@ export async function childNode(
   key: JsonKey,
 ): Promise<NodeRow | undefined> {
   const result = await client.query(
-    `SELECT ${NODE_COLUMNS} FROM kvas.nodes
+    `SELECT ${metadataColumns} FROM kvas.nodes
      WHERE root_id = $1 AND parent_id = $2 AND md5(segment) = md5($3) AND segment = $3`,
     [rootId, parent, JSON.stringify(key)],
   );
@@ -95,29 +98,63 @@ export async function insertSubtree(
   key: JsonKey | null,
   node: JsonNode,
 ): Promise<string> {
-  const tag = node.kind === 'leaf' ? 'leaf' : node.branchKind.type;
-  const payload = node.kind === 'leaf' ? JSON.stringify(node.value) : null;
-  const length =
-    node.kind === 'branch' && node.branchKind.type === 'array'
-      ? node.branchKind.length
-      : null;
-  const { rows } = await client.query(
-    'INSERT INTO kvas.nodes (root_id, parent_id, segment, tag, payload, array_length) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text',
-    [
-      rootId,
-      parent,
-      key === null ? null : JSON.stringify(key),
-      tag,
-      payload,
-      length,
-    ],
-  );
-  const id = rows[0]?.['id'];
-  if (typeof id !== 'string')
-    throw new KvasError('KVAS node insert did not return its ID');
-  if (node.kind === 'branch') {
-    for (const [childKey, child] of node.entries)
-      await insertSubtree(client, rootId, id, childKey, child);
+  type Pending = {
+    parent: string | null;
+    segment: string | null;
+    node: JsonNode;
+  };
+  let level: Pending[] = [
+    { parent, segment: key === null ? null : JSON.stringify(key), node },
+  ];
+  let rootNodeId: string | undefined;
+  while (level.length) {
+    const next: Pending[] = [];
+    for (let offset = 0; offset < level.length; offset += 256) {
+      const batch = level.slice(offset, offset + 256);
+      const { rows } = await client.query(
+        `INSERT INTO kvas.nodes (root_id,parent_id,segment,tag,payload,array_length)
+         SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::text[], $5::text[], $6::bigint[])
+         RETURNING id::text, parent_id::text, segment`,
+        [
+          rootId,
+          batch.map((x) => x.parent),
+          batch.map((x) => x.segment),
+          batch.map(({ node: n }) =>
+            n.kind === 'leaf' ? 'leaf' : n.branchKind.type,
+          ),
+          batch.map(({ node: n }) =>
+            n.kind === 'leaf' ? JSON.stringify(n.value) : null,
+          ),
+          batch.map(({ node: n }) =>
+            n.kind === 'branch' && n.branchKind.type === 'array'
+              ? n.branchKind.length
+              : null,
+          ),
+        ],
+      );
+      // RETURNING does not promise the same ordering as the input.
+      const ids = new Map(
+        rows.map((r) => [
+          JSON.stringify([r['parent_id'], r['segment']]),
+          r['id'],
+        ]),
+      );
+      for (const entry of batch) {
+        const id = ids.get(JSON.stringify([entry.parent, entry.segment]));
+        if (typeof id !== 'string')
+          throw new KvasError('KVAS node insert did not return its ID');
+        rootNodeId ??= id;
+        if (entry.node.kind === 'branch') {
+          for (const [childKey, child] of entry.node.entries)
+            next.push({
+              parent: id,
+              segment: JSON.stringify(childKey),
+              node: child,
+            });
+        }
+      }
+    }
+    level = next;
   }
-  return id;
+  return rootNodeId!;
 }

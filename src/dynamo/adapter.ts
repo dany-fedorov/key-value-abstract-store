@@ -1,9 +1,11 @@
 import {
   DynamoWriteConflictError,
+  DynamoWriteQueueFullError,
   DynamoCommitError,
 } from '../json/backend-errors';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
+import { resolveJsonStoreLimits } from '../json/limits';
 import {
   asyncSnapshotJson,
   loadSnapshot,
@@ -40,14 +42,52 @@ export interface DynamoJsonClient {
 export interface DynamoJsonOptions extends JsonOptions {
   /** Maximum conditional-write attempts per operation, including the first. */
   maxWriteAttempts?: number | undefined;
+  /** Maximum waiting writes for one client and document. */
+  maxQueuedWrites?: number | undefined;
 }
 
 export {
   DynamoWriteConflictError,
+  DynamoWriteQueueFullError,
   DynamoCommitError,
 } from '../json/backend-errors';
 
 class LegacyDocumentLimitError extends RangeError {}
+
+interface WriteQueue {
+  tail: Promise<void>;
+  pending: number;
+}
+
+const writeQueues = new WeakMap<DynamoJsonClient, Map<string, WriteQueue>>();
+const MAX_ITEM_BYTES = 400 * 1024;
+
+async function withWriteTurn<T>(
+  client: DynamoJsonClient,
+  id: string,
+  maxQueuedWrites: number,
+  operation: () => Promise<T>,
+): Promise<T> {
+  let queues = writeQueues.get(client);
+  if (!queues) writeQueues.set(client, (queues = new Map()));
+  const queue = queues.get(id) ?? { tail: Promise.resolve(), pending: 0 };
+  if (queue.pending > maxQueuedWrites)
+    throw new DynamoWriteQueueFullError(maxQueuedWrites);
+  queues.set(id, queue);
+  queue.pending++;
+  const previous = queue.tail;
+  let release!: () => void;
+  queue.tail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  try {
+    await previous;
+    return await operation();
+  } finally {
+    if (--queue.pending === 0) queues.delete(id);
+    release();
+  }
+}
 
 interface ServiceError {
   name?: string;
@@ -102,11 +142,29 @@ async function openDynamoDocument(
   const key = JSON.stringify(rootId);
   if (Buffer.byteLength(key) > 2048)
     throw new RangeError('Encoded DynamoDB root ID exceeds 2,048 bytes');
-  const maxAttempts = options?.maxWriteAttempts ?? 16;
+  const maxAttempts = options?.maxWriteAttempts ?? 4;
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
     throw new RangeError('maxWriteAttempts must be a positive safe integer');
   }
+  const maxQueuedWrites = options?.maxQueuedWrites ?? 64;
+  if (!Number.isSafeInteger(maxQueuedWrites) || maxQueuedWrites < 0)
+    throw new RangeError('maxQueuedWrites must be a nonnegative safe integer');
+  const queueId = JSON.stringify([tableName, rootId]);
   const onScalar = options?.onScalar;
+  const limits = resolveJsonStoreLimits(options?.limits);
+  // The version is a UUID. Subtract the fixed item attributes before admitting writes.
+  const maxSnapshotBytes =
+    MAX_ITEM_BYTES -
+    Buffer.byteLength('root_id' + key + 'kvas_version' + 'kvas_snapshot') -
+    36;
+
+  function checkSnapshotBytes(bytes: number) {
+    if (bytes <= maxSnapshotBytes) return;
+    const message = 'DynamoDB JSON store item exceeds 400 KiB';
+    if (typedLimitError)
+      throw new DocumentTooLargeError(message, MAX_ITEM_BYTES);
+    throw new LegacyDocumentLimitError(message);
+  }
 
   async function find() {
     const { Item } = await client.getItem({
@@ -136,16 +194,7 @@ async function openDynamoDocument(
       kvas_version: { S: version },
       kvas_snapshot: { S: snapshot },
     };
-    const itemBytes = Object.entries(item).reduce(
-      (sum, [name, value]) =>
-        sum + Buffer.byteLength(name) + Buffer.byteLength(value.S),
-      0,
-    );
-    if (itemBytes > 400 * 1024) {
-      const message = 'DynamoDB JSON store item exceeds 400 KiB';
-      if (typedLimitError) throw new DocumentTooLargeError(message, 400 * 1024);
-      throw new LegacyDocumentLimitError(message);
-    }
+    checkSnapshotBytes(Buffer.byteLength(snapshot));
     if (expected === undefined) {
       await client.putItem({
         TableName: tableName,
@@ -166,7 +215,7 @@ async function openDynamoDocument(
 
   const current = await find();
   if (current) {
-    loadSnapshot(current.snapshot, onScalar);
+    loadSnapshot(current.snapshot, onScalar, limits);
   } else {
     const seed = seedSnapshot(options);
     try {
@@ -176,33 +225,37 @@ async function openDynamoDocument(
         if (isUnknownWriteOutcome(error)) throw new DynamoCommitError(error);
         throw error;
       }
-      loadSnapshot((await read()).snapshot, onScalar);
+      loadSnapshot((await read()).snapshot, onScalar, limits);
     }
   }
 
   return asyncSnapshotJson(
     async () => (await read()).snapshot,
-    async <T>(edit: (snapshot: string) => SnapshotChange<T>) => {
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        const current = await read();
-        const { result, snapshot } = edit(current.snapshot);
-        if (snapshot === undefined) return result;
-        try {
-          await write(snapshot, current.version);
-          return result;
-        } catch (error) {
-          // The first request may have committed before the client retried it.
-          if (isUnknownWriteOutcome(error)) throw new DynamoCommitError(error);
-          // Only a definitive condition failure is safe to replay.
-          if (!isConflict(error)) throw error;
+    <T>(edit: (snapshot: string) => SnapshotChange<T>) =>
+      withWriteTurn(client, queueId, maxQueuedWrites, async () => {
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          const current = await read();
+          const { result, snapshot } = edit(current.snapshot);
+          if (snapshot === undefined) return result;
+          try {
+            await write(snapshot, current.version);
+            return result;
+          } catch (error) {
+            // The first request may have committed before the client retried it.
+            if (isUnknownWriteOutcome(error))
+              throw new DynamoCommitError(error);
+            // Only a definitive condition failure is safe to replay.
+            if (!isConflict(error)) throw error;
+          }
+          if (attempt + 1 < maxAttempts) {
+            await setTimeout(Math.random() * Math.min(10 * 2 ** attempt, 250));
+          }
         }
-        if (attempt + 1 < maxAttempts) {
-          await setTimeout(Math.random() * Math.min(2 ** attempt, 32));
-        }
-      }
-      throw new DynamoWriteConflictError();
-    },
+        throw new DynamoWriteConflictError();
+      }),
     onScalar,
+    limits,
+    (node) => checkSnapshotBytes(Buffer.byteLength(JSON.stringify(node))),
   );
 }
 
@@ -211,8 +264,10 @@ export interface DynamoDbJsonStoreOptions extends JsonStoreOptions {
   tableName: string;
   /** Document identifier, up to 2048 bytes after JSON encoding. */
   documentId: string;
-  /** Maximum attempts per write, including the first. Defaults to 16. */
+  /** Maximum attempts per write, including the first. Defaults to 4. */
   maxWriteAttempts?: number | undefined;
+  /** Maximum waiting writes for one client and document. Defaults to 64. */
+  maxQueuedWrites?: number | undefined;
 }
 
 /** Opens or creates a document using the caller-owned client. Disable client transport retries. */
@@ -222,6 +277,7 @@ export async function openOrCreateDynamoDbJsonStore(
 ): Promise<AsyncJsonStoreView> {
   const settings = Object.assign(toJsonOptions(options), {
     maxWriteAttempts: options.maxWriteAttempts,
+    maxQueuedWrites: options.maxQueuedWrites,
   });
   return openDynamoDocument(
     client,

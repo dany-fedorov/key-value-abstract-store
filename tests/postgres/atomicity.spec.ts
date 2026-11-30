@@ -66,7 +66,7 @@ test('contending sibling writes and pushes are serialized within a root', async 
         'SELECT root_id FROM kvas.roots WHERE root_id = $1 FOR UPDATE',
         [JSON.stringify(id)],
       );
-      const started = [signal(), signal()];
+      const started = [signal()];
       arrivals.push(...started);
       const pending = Promise.all([first(), second()]);
       void pending.catch(() => undefined);
@@ -167,7 +167,7 @@ test('subtree reads keep the snapshot established before a concurrent replacemen
   const proceed = signal();
   const reader = await openPostgresJson(
     intercept(async (sql, run) => {
-      if (sql.includes('WITH RECURSIVE')) {
+      if (sql.includes('WITH RECURSIVE subtree')) {
         ready.fire();
         await within(proceed.promise);
       }

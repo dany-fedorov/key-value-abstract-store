@@ -1,3 +1,4 @@
+import { decimalPredicate, decimalOrder } from './decimal-keys';
 import { StoreFormatError } from '../tree/errors';
 import { transaction, WRITE_TRANSACTION } from './session';
 import type { PostgresPool } from './session';
@@ -23,10 +24,12 @@ export async function installPostgresSchema(pool: PostgresPool): Promise<void> {
           'Unsupported KVAS PostgreSQL schema version. Use a KVAS release for that schema.',
         );
       }
-      return;
-    }
-
-    await client.query(`
+      const installed = await client.query(
+        "SELECT to_regclass('kvas.kvas_decimal_child') IS NOT NULL AS present",
+      );
+      if (installed.rows[0]?.['present']) return;
+    } else {
+      await client.query(`
       CREATE TABLE kvas.roots (
         root_id text COLLATE "C" PRIMARY KEY
       );
@@ -56,5 +59,9 @@ export async function installPostgresSchema(pool: PostgresPool): Promise<void> {
       CREATE INDEX kvas_child_lookup ON kvas.nodes (root_id, parent_id, md5(segment));
       INSERT INTO kvas.schema_version (version) VALUES (1);
     `);
+    }
+    // Additive index is also installed on existing version-one databases.
+    await client.query(`CREATE INDEX IF NOT EXISTS kvas_decimal_child
+      ON kvas.nodes (root_id, parent_id, ${decimalOrder}) WHERE ${decimalPredicate}`);
   });
 }

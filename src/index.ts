@@ -78,6 +78,8 @@ export type {
   AsyncJsonStoreView,
 } from './json/store';
 export { asAsyncJsonStore } from './json/store';
+export { JsonStoreLimitError } from './json/limits';
+export type { JsonStoreLimits } from './json/limits';
 export type {
   JsonKey,
   JsonPath,
@@ -114,6 +116,7 @@ export {
   FileLockTimeoutError,
   DynamoCommitError,
   DynamoWriteConflictError,
+  DynamoWriteQueueFullError,
 } from './json/backend-errors';
 export type {
   DynamoJsonClient,

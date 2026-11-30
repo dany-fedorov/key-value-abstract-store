@@ -13,7 +13,6 @@ import {
   KvasMapPushResult,
   KvasMapSetKeyResult,
 } from '@core/kvas-map';
-import { KvasInMemoryJsonMapOperations } from '@in-memory-json/kvas-in-memory-json-map-operations';
 
 export type KvasInMemoryJsonKey = string | number;
 
@@ -177,9 +176,14 @@ export class KvasInMemoryJsonMap<P extends JsonPrimitive> extends KvasMap<
           key,
         );
       }
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-expect-error
-      const rawValue = this.host[key];
+      const property = Object.getOwnPropertyDescriptor(this.host, key);
+      if (
+        !property ||
+        !Object.prototype.hasOwnProperty.call(property, 'value')
+      ) {
+        return { value: undefined, type: undefined };
+      }
+      const rawValue = property.value;
       const type = this.icfg.getValueType(rawValue);
       let value;
       if (type === 'map') {
@@ -212,17 +216,21 @@ export class KvasInMemoryJsonMap<P extends JsonPrimitive> extends KvasMap<
           key,
         );
       }
-      if (value instanceof KvasInMemoryJsonMap) {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-expect-error
-        this.host[key] = KvasInMemoryJsonMapOperations.prototype
-          .toJSO(value)
-          .sync();
-      } else {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        // @ts-expect-error
-        this.host[key] = value;
-      }
+      const stored = value instanceof KvasInMemoryJsonMap ? value.host : value;
+      const existing = Object.getOwnPropertyDescriptor(this.host, key);
+      if (existing?.writable === false)
+        throw new TypeError('Cannot write a read-only JSON map property');
+      const descriptor = existing
+        ? Object.prototype.hasOwnProperty.call(existing, 'value')
+          ? { value: stored }
+          : { value: stored, writable: true }
+        : {
+            value: stored,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          };
+      Object.defineProperty(this.host, key, descriptor);
       return {};
     };
     return {

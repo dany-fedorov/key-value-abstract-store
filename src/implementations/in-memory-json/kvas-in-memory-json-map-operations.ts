@@ -134,7 +134,7 @@ export class KvasInMemoryJsonMapOperations<
   > {
     const sync = () => {
       // console.log('fromJSO', jso);
-      if (PRIMITIVE_TYPEOF_TYPES.includes(typeof jso)) {
+      if (jso === null || PRIMITIVE_TYPEOF_TYPES.includes(typeof jso)) {
         return { value: jso as P };
       }
       const value = new KvasInMemoryJsonMap({

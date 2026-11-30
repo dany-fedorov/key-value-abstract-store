@@ -1,3 +1,11 @@
+import {
+  checkJsonPath,
+  enforceJsonLimit,
+  resolveJsonStoreLimits,
+} from '../json/limits';
+import { withDocumentAdmission, defaultPostgresSettings } from './admission';
+import type { PostgresSettings } from './admission';
+import { maximumDecimalKey } from './decimal-keys';
 import { normalizeJsonNode } from '../json/codec';
 import {
   allocateJsonKey,
@@ -11,13 +19,7 @@ import type { JsonKey, JsonOptions } from '../json/types';
 import { DocumentMissingError, RootReplacementError } from '../tree/errors';
 import { branch } from '../tree/types';
 import type { Path } from '../tree/types';
-import {
-  branchKind,
-  childNode,
-  insertSubtree,
-  rootNode,
-  segmentKey,
-} from './nodes';
+import { branchKind, childNode, insertSubtree, rootNode } from './nodes';
 import type { NodeRow } from './nodes';
 import { lookup } from './read';
 import { transaction, WRITE_TRANSACTION } from './session';
@@ -29,25 +31,30 @@ export function postgresWriter(
   pool: PostgresPool,
   rootId: string,
   onScalar: JsonOptions['onScalar'],
+  limits = resolveJsonStoreLimits(),
+  settings: PostgresSettings = defaultPostgresSettings,
 ): Writer {
   function write<T>(
     operation: (client: PostgresClient) => Promise<T>,
   ): Promise<T> {
-    return transaction(
-      pool,
-      WRITE_TRANSACTION,
-      async (client) => {
-        const lock = await client.query(
-          'SELECT root_id FROM kvas.roots WHERE root_id = $1 FOR UPDATE',
-          [rootId],
-        );
-        if (!lock.rows.length)
-          throw new DocumentMissingError(
-            'KVAS PostgreSQL root no longer exists',
+    return withDocumentAdmission(pool, rootId, settings, () =>
+      transaction(
+        pool,
+        WRITE_TRANSACTION,
+        async (client) => {
+          const lock = await client.query(
+            'SELECT root_id FROM kvas.roots WHERE root_id = $1 FOR UPDATE',
+            [rootId],
           );
-        return operation(client);
-      },
-      true,
+          if (!lock.rows.length)
+            throw new DocumentMissingError(
+              'KVAS PostgreSQL root no longer exists',
+            );
+          return operation(client);
+        },
+        true,
+        settings,
+      ),
     );
   }
 
@@ -66,6 +73,7 @@ export function postgresWriter(
     const before = branchKind(parent);
     const after = jsonKindAfterInsert(before, key);
     if (after !== before && after.type === 'array') {
+      enforceJsonLimit(limits, 'maxArrayLength', after.length);
       await client.query(
         'UPDATE kvas.nodes SET array_length = $3 WHERE root_id = $1 AND id = $2',
         [rootId, parent.id, after.length],
@@ -117,7 +125,8 @@ export function postgresWriter(
   return {
     async set(path, input) {
       if (!path.length) throw new RootReplacementError();
-      const node = normalizeJsonNode(input);
+      checkJsonPath(path, limits);
+      const node = normalizeJsonNode(input, limits, path.length);
       await write(async (client) => {
         const key = path[path.length - 1] as JsonKey;
         const parent = await ensureBranch(client, path.slice(0, -1), key);
@@ -129,29 +138,36 @@ export function postgresWriter(
       });
     },
     async delete(path) {
+      checkJsonPath(path, limits);
       if (!path.length) return false;
       return write(async (client) => {
-        const previous = await lookup(client, rootId, path);
+        const previous = await lookup(client, rootId, path, limits);
         if (!previous) return false;
         await remove(client, previous.id);
         return true;
       });
     },
     async push(path, input) {
-      const node = normalizeJsonNode(input);
+      checkJsonPath(path, limits);
+      const node = normalizeJsonNode(input, limits, path.length + 1);
       return write(async (client) => {
         const parent = await ensureBranch(client, path, 0);
         const kind = branchKind(parent);
-        const keys =
+        const maximum =
           kind.type === 'object'
-            ? (
-                await client.query(
-                  'SELECT segment FROM kvas.nodes WHERE root_id = $1 AND parent_id = $2',
-                  [rootId, parent.id],
-                )
-              ).rows.map((row) => segmentKey(row['segment'] as string, kind))
-            : [];
-        const key = allocateJsonKey(kind, keys, path);
+            ? await maximumDecimalKey(
+                client,
+                rootId,
+                parent.id,
+                limits.maxBytes,
+              )
+            : undefined;
+        const key = allocateJsonKey(
+          kind,
+          maximum === undefined ? [] : [maximum],
+          path,
+        );
+        checkJsonPath([...path, key], limits);
         await insertSubtree(client, rootId, parent.id, key, node);
         await inserted(client, parent, key);
         return key;

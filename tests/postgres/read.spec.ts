@@ -140,9 +140,9 @@ test('branch reads stay shallow and paged keys release their client on early ret
       statements.filter((sql) => sql.includes('ORDER BY nodes.id LIMIT'))
         .length,
     ).toBeGreaterThan(2);
-    expect(statements.every((sql) => !sql.includes('WITH RECURSIVE'))).toBe(
-      true,
-    );
+    expect(
+      statements.every((sql) => !sql.includes('WITH RECURSIVE subtree')),
+    ).toBe(true);
   } finally {
     await one.end();
   }

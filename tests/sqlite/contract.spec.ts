@@ -118,3 +118,47 @@ test('an uncertain SQLite commit uses the portable error and does not replay the
   );
   expect(store.readSnapshot(['items'])).toEqual([1]);
 });
+
+test('write preparation starts before the writer lock and rebases if the document changed', () => {
+  const filename = join(directory, 'optimistic-edit.db');
+  const db = connect(filename);
+  const concurrent = openSqliteJson(connect(filename), 'root');
+  let observe = false;
+  let locked = false;
+  const readsWhileLocked: boolean[] = [];
+  const connection: SqliteDatabase = {
+    exec(sql) {
+      if (observe && sql === 'BEGIN IMMEDIATE') {
+        concurrent.set(['concurrent'], 1);
+        locked = true;
+      }
+      db.exec(sql);
+    },
+    prepare(sql) {
+      const statement = db.prepare(sql);
+      return {
+        get(...params) {
+          if (observe) readsWhileLocked.push(locked);
+          return statement.get(...params);
+        },
+        run: (...params) => statement.run(...params),
+      };
+    },
+  };
+  const store = openSqliteJson(connection, 'root');
+  observe = true;
+  store.set(['local'], 2);
+  expect(readsWhileLocked[0]).toBe(false);
+  expect(concurrent.get([])).toEqual({ concurrent: 1, local: 2 });
+});
+
+test('snapshot byte limits use UTF-8 even in a UTF-16 SQLite database', () => {
+  const db = connect();
+  db.exec("PRAGMA encoding = 'UTF-16le'");
+  const store = openOrCreateSqliteJsonStore(db, {
+    documentId: 'unicode',
+    limits: { maxBytes: 128 },
+  });
+  store.set(['x'], '🦊');
+  expect(store.readSnapshot(['x'])).toBe('🦊');
+});

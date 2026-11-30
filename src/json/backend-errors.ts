@@ -28,6 +28,14 @@ export class DynamoWriteConflictError extends KvasError {
   }
 }
 
+/** The local queue for a DynamoDB document reached its admission limit. */
+export class DynamoWriteQueueFullError extends KvasError {
+  constructor(readonly maxQueuedWrites: number) {
+    super('The KVAS DynamoDB document write queue is full');
+    this.name = 'DynamoWriteQueueFullError';
+  }
+}
+
 /** An inconclusive DynamoDB write response, including transport errors without response metadata. */
 export class DynamoCommitError extends CommitOutcomeUnknownError {
   constructor(cause: unknown) {
