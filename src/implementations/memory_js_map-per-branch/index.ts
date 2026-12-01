@@ -48,6 +48,7 @@ export function memoryJsonDriver(
     {
       rootKind: { type: 'object' },
       parentKind: jsonParentKind,
+      parentKindUsesPath: false,
       validatePath: validateJsonPath,
       measureKey: (key) => utf8Length(JSON.stringify(key)),
       validateKey: validateJsonKey,

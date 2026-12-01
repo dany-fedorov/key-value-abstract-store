@@ -87,7 +87,7 @@ export async function lookup(
       validateJsonPath(path);
       return undefined;
     }
-    validateJsonKey(branchKind(row), path[i]!, path.slice(0, i + 1));
+    validateJsonKey(branchKind(row), path[i]!, path, i + 1);
   }
   const target = rows[path.length];
   if (!target) return undefined;

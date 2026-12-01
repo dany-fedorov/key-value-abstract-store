@@ -37,7 +37,9 @@ export interface MemoryTreeCreationOptions<Key, BranchMetadata> {
 interface MemoryPolicy<K, L, B> extends MemoryTreeOptions<K, B> {
   validatePath?(path: Path<K>): void;
   measureKey?(key: K): number;
-  validateKey?(kind: B, key: K, path: Path<K>): void;
+  validateKey?(kind: B, key: K, path: Path<K>, failingLength: number): void;
+  /** Key-only policies can skip materializing an implicit parent path. */
+  parentKindUsesPath?: false;
   normalizeInput?(node: Input<K, L, B>, path?: Path<K>): Input<K, L, B>;
   onInsert?(kind: B, key: K): B;
   onBlocked?(path: Path<K>): void;
@@ -136,7 +138,7 @@ export function createMemoryDriver<K, L, B>(
         policy.validatePath?.(path);
         return undefined;
       }
-      policy.validateKey?.(node.branchKind, key, path.slice(0, index + 1));
+      policy.validateKey?.(node.branchKind, key, path, index + 1);
       node = node.children.get(key);
     }
     return node;
@@ -157,8 +159,15 @@ export function createMemoryDriver<K, L, B>(
       const parent: BranchNode<K, L, B> =
         current?.kind === 'branch'
           ? current
-          : empty(policy.parentKind(path.slice(0, depth), key));
-      policy.validateKey?.(parent.branchKind, key, path.slice(0, depth + 1));
+          : empty(
+              policy.parentKind(
+                policy.parentKindUsesPath === false
+                  ? path
+                  : path.slice(0, depth),
+                key,
+              ),
+            );
+      policy.validateKey?.(parent.branchKind, key, path, depth + 1);
       current = parent.children.get(key);
       const keepsChild = node !== undefined || depth < path.length - 1;
       const changesMembership = (current !== undefined) !== keepsChild;

@@ -30,19 +30,18 @@ export function validateJsonKey(
   kind: JsonBranch,
   key: JsonKey,
   path: Path<JsonKey>,
+  failingLength = path.length,
 ): void {
-  if (typeof key !== 'string' && !isArrayIndex(key)) {
+  const invalid = typeof key !== 'string' && !isArrayIndex(key);
+  const mismatched =
+    kind.type === 'object' ? typeof key !== 'string' : !isArrayIndex(key);
+  if (invalid || mismatched) {
     throw new TreePathError(
-      path,
-      'Invalid JSON path segment',
-      'invalid-segment',
-    );
-  }
-  if (kind.type === 'object' ? typeof key !== 'string' : !isArrayIndex(key)) {
-    throw new TreePathError(
-      path,
-      'Path segment does not match the container',
-      'container-mismatch',
+      failingLength === path.length ? path : path.slice(0, failingLength),
+      invalid
+        ? 'Invalid JSON path segment'
+        : 'Path segment does not match the container',
+      invalid ? 'invalid-segment' : 'container-mismatch',
     );
   }
 }

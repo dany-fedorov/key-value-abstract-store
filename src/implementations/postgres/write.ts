@@ -107,12 +107,12 @@ export function postgresWriter(
     let index = 0;
     for (; index < path.length; index++) {
       const key = path[index]!;
-      const prefix = path.slice(0, index + 1);
-      validateJsonKey(branchKind(parent), key, prefix);
+      validateJsonKey(branchKind(parent), key, path, index + 1);
       const child = rows[index + 1];
       if (!child) break;
       if (child.tag === 'leaf') {
-        if (onScalar === 'error') rejectBlockingScalar(prefix);
+        if (onScalar === 'error')
+          rejectBlockingScalar(path.slice(0, index + 1));
         await remove(client, child.id);
         break;
       }
@@ -126,10 +126,9 @@ export function postgresWriter(
       const key = path[index]!;
       const createsFinalParent = index + 1 === path.length;
       const followingKey = createsFinalParent ? nextKey : path[index + 1]!;
-      const prefix = path.slice(0, index + 1);
-      let kind = jsonParentKind(prefix, followingKey);
+      let kind = jsonParentKind(path, followingKey);
       if (!createsFinalParent) {
-        validateJsonKey(kind, followingKey, path.slice(0, index + 2));
+        validateJsonKey(kind, followingKey, path, index + 2);
         kind = jsonKindAfterInsert(kind, followingKey);
         if (kind.type === 'array')
           enforceJsonLimit(limits, 'maxArrayLength', kind.length);

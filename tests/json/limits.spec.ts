@@ -163,3 +163,37 @@ test('memory key iteration uses tracked byte and count limits after membership e
   store.delete(['é']);
   expect([...store.childKeys()]).toEqual(['extra']);
 });
+
+test('successful deep JSON traversals do not copy path prefixes', () => {
+  const store = createMemoryJsonStore();
+  const path = Array.from(
+    { length: 64 },
+    (_, index) => 'depth-marker-' + index,
+  );
+  const slice = Array.prototype.slice;
+  let prefixes = 0;
+  const observer = jest
+    .spyOn(Array.prototype, 'slice')
+    .mockImplementation(function (
+      this: unknown[],
+      start?: number,
+      end?: number,
+    ) {
+      if (start === 0 && end !== undefined && this[0] === path[0]) prefixes++;
+      return slice.call(this, start, end);
+    });
+  try {
+    store.set(path, true);
+    expect(store.inspectNode(path)).toEqual({ kind: 'leaf', value: true });
+    expect(prefixes).toBe(0);
+  } finally {
+    observer.mockRestore();
+  }
+  const parent = path.slice(0, -2);
+  expect(() => store.inspectNode([...parent, 0, 'ignored'])).toThrow(
+    expect.objectContaining({
+      reason: 'container-mismatch',
+      failingPath: [...parent, 0],
+    }),
+  );
+});
