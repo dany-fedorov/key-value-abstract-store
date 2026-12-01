@@ -181,7 +181,7 @@ test('writes across handles sharing a client avoid redundant conditional request
     second.push(['queue'], 'four'),
   ]);
   expect(keys).toEqual([0, 1, 2, 3]);
-  expect({ reads, writes }).toEqual({ reads: 4, writes: 4 });
+  expect({ reads, writes }).toEqual({ reads: 1, writes: 4 });
 });
 
 test('a full local document queue rejects before a request and reopens after completion', async () => {
@@ -201,4 +201,63 @@ test('a full local document queue rejects before a request and reopens after com
   expect(await first).toBe(0);
   expect(await store.insertChildWithGeneratedKey(['queue'], 'next')).toBe(1);
   expect(await store.readSnapshot(['queue'])).toEqual(['first', 'next']);
+});
+
+test('a conditional conflict reuses the returned snapshot when rebasing', async () => {
+  const documentId = randomUUID();
+  const other = await openOrCreateDynamoDbJsonStore(client, {
+    documentId,
+    tableName: table,
+  });
+  let reads = 0;
+  let writes = 0;
+  const store = await openOrCreateDynamoDbJsonStore(
+    {
+      getItem(input) {
+        reads++;
+        return client.getItem(input);
+      },
+      async putItem(input) {
+        if (++writes === 1) await other.set(['concurrent'], true);
+        return client.putItem(input);
+      },
+    },
+    { documentId, tableName: table },
+  );
+  reads = 0;
+  await store.set(['requested'], true);
+  expect({ reads, writes }).toEqual({ reads: 1, writes: 2 });
+  expect(await other.readSnapshot()).toEqual({
+    concurrent: true,
+    requested: true,
+  });
+});
+
+test('a queued no-op is rechecked after another client changes the document', async () => {
+  const documentId = randomUUID();
+  const other = await openOrCreateDynamoDbJsonStore(client, {
+    documentId,
+    tableName: table,
+  });
+  let added = false;
+  const store = await openOrCreateDynamoDbJsonStore(
+    {
+      getItem: (input) => client.getItem(input),
+      async putItem(input) {
+        const result = await client.putItem(input);
+        if (!added) {
+          added = true;
+          await other.set(['late'], true);
+        }
+        return result;
+      },
+    },
+    { documentId, tableName: table },
+  );
+
+  const first = store.set(['first'], true);
+  const second = store.delete(['late']);
+  await first;
+  expect(await second).toBe(true);
+  expect(await other.readSnapshot()).toEqual({ first: true });
 });

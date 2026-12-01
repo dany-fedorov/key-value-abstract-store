@@ -39,6 +39,7 @@ export interface DynamoJsonClient {
     ConditionExpression: string;
     ExpressionAttributeNames: Record<string, string>;
     ExpressionAttributeValues?: StringAttributes;
+    ReturnValuesOnConditionCheckFailure?: 'ALL_OLD';
   }): Promise<unknown>;
 }
 
@@ -52,9 +53,12 @@ export interface DynamoJsonOptions extends JsonOptions, SnapshotFormatOptions {
 
 class LegacyDocumentLimitError extends RangeError {}
 
+type DocumentImage = { version: string; snapshot: string };
+
 interface WriteQueue {
   tail: Promise<void>;
   pending: number;
+  image?: DocumentImage;
 }
 
 const writeQueues = new WeakMap<DynamoJsonClient, Map<string, WriteQueue>>();
@@ -64,11 +68,14 @@ async function withWriteTurn<T>(
   client: DynamoJsonClient,
   id: string,
   maxQueuedWrites: number,
-  operation: () => Promise<T>,
+  operation: (queue: WriteQueue) => Promise<T>,
 ): Promise<T> {
   let queues = writeQueues.get(client);
   if (!queues) writeQueues.set(client, (queues = new Map()));
-  const queue = queues.get(id) ?? { tail: Promise.resolve(), pending: 0 };
+  const queue: WriteQueue = queues.get(id) ?? {
+    tail: Promise.resolve(),
+    pending: 0,
+  };
   if (queue.pending > maxQueuedWrites)
     throw new DynamoWriteQueueFullError(maxQueuedWrites);
   queues.set(id, queue);
@@ -80,7 +87,7 @@ async function withWriteTurn<T>(
   });
   try {
     await previous;
-    return await operation();
+    return await operation(queue);
   } finally {
     if (--queue.pending === 0) queues.delete(id);
     release();
@@ -90,6 +97,7 @@ async function withWriteTurn<T>(
 interface ServiceError {
   name?: string;
   $metadata?: { attempts?: number; httpStatusCode?: number };
+  Item?: Record<string, unknown>;
 }
 
 function isConflict(error: unknown): boolean {
@@ -118,6 +126,16 @@ function textAttribute(attribute: unknown): string | undefined {
   if (!attribute || typeof attribute !== 'object') return undefined;
   const value = (attribute as { S?: unknown }).S;
   return typeof value === 'string' ? value : undefined;
+}
+
+function documentImage(
+  item: Record<string, unknown>,
+): DocumentImage | undefined {
+  const version = textAttribute(item['kvas_version']);
+  const snapshot = textAttribute(item['kvas_snapshot']);
+  return version === undefined || snapshot === undefined
+    ? undefined
+    : { version, snapshot };
 }
 
 /** @deprecated Use openOrCreateDynamoDbJsonStore. This factory replaces blocking scalars by default. */
@@ -171,11 +189,9 @@ async function openDynamoDocument(
       ConsistentRead: true,
     });
     if (!Item) return undefined;
-    const version = textAttribute(Item['kvas_version']);
-    const snapshot = textAttribute(Item['kvas_snapshot']);
-    if (version === undefined || snapshot === undefined)
-      throw new StoreFormatError('Invalid KVAS DynamoDB item');
-    return { version, snapshot };
+    const image = documentImage(Item);
+    if (!image) throw new StoreFormatError('Invalid KVAS DynamoDB item');
+    return image;
   }
 
   async function read() {
@@ -207,8 +223,28 @@ async function openDynamoDocument(
         ConditionExpression: '#version = :expected',
         ExpressionAttributeNames: { '#version': 'kvas_version' },
         ExpressionAttributeValues: { ':expected': { S: expected } },
+        ReturnValuesOnConditionCheckFailure: 'ALL_OLD',
       });
     }
+    return { version, snapshot };
+  }
+
+  async function prepareEdit<T>(
+    edit: (snapshot: string) => SnapshotChange<T>,
+    optimistic?: DocumentImage,
+  ) {
+    if (optimistic) {
+      try {
+        const change = edit(optimistic.snapshot);
+        if (change.snapshot !== undefined)
+          return { current: optimistic, ...change };
+      } catch {
+        // Recheck errors and no-op outcomes on an authoritative read because
+        // a conditional write will not verify that the cached image is current.
+      }
+    }
+    const current = await read();
+    return { current, ...edit(current.snapshot) };
   }
 
   const current = await find();
@@ -230,13 +266,17 @@ async function openDynamoDocument(
   return asyncSnapshotJson(
     async () => (await read()).snapshot,
     <T>(edit: (snapshot: string) => SnapshotChange<T>) =>
-      withWriteTurn(client, queueId, maxQueuedWrites, async () => {
+      withWriteTurn(client, queueId, maxQueuedWrites, async (queue) => {
+        let optimistic = queue.image;
+        delete queue.image;
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          const current = await read();
-          const { result, snapshot } = edit(current.snapshot);
+          const { current, result, snapshot } = await prepareEdit(
+            edit,
+            optimistic,
+          );
           if (snapshot === undefined) return result;
           try {
-            await write(snapshot, current.version);
+            queue.image = await write(snapshot, current.version);
             return result;
           } catch (error) {
             // The first request may have committed before the client retried it.
@@ -244,6 +284,11 @@ async function openDynamoDocument(
               throw new DynamoCommitError(error);
             // Only a definitive condition failure is safe to replay.
             if (!isConflict(error)) throw error;
+            const item = (error as ServiceError).Item;
+            optimistic =
+              item && textAttribute(item['root_id']) === key
+                ? documentImage(item)
+                : undefined;
           }
           if (attempt + 1 < maxAttempts) {
             await setTimeout(Math.random() * Math.min(10 * 2 ** attempt, 250));
