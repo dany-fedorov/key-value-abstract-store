@@ -8,7 +8,7 @@ import {
   enforceJsonLimit,
   jsonBudget,
   resolveJsonStoreLimits,
-  utf8Length,
+  jsonPrimitiveBytes,
 } from '../../json/limits';
 import {
   jsonKindAfterInsert,
@@ -50,7 +50,7 @@ export function memoryJsonDriver(
       parentKind: jsonParentKind,
       parentKindUsesPath: false,
       validatePath: validateJsonPath,
-      measureKey: (key) => utf8Length(JSON.stringify(key)),
+      measureKey: jsonPrimitiveBytes,
       validateKey: validateJsonKey,
       onInsert(kind, key) {
         const updated = jsonKindAfterInsert(kind, key);

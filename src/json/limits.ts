@@ -80,6 +80,40 @@ export function utf8Length(value: string): number {
   return bytes;
 }
 
+/** UTF-8 bytes of a JSON primitive, including JSON escaping and quotes. */
+export function jsonPrimitiveBytes(value: JsonPrimitive): number {
+  if (typeof value !== 'string') {
+    if (typeof value === 'number')
+      return Number.isFinite(value) ? String(value).length : 4;
+    return value === false ? 5 : 4;
+  }
+
+  let bytes = 2;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20) {
+      bytes += code >= 8 && code <= 13 && code !== 11 ? 2 : 6;
+    } else if (code === 0x22 || code === 0x5c) {
+      bytes += 2;
+    } else if (code <= 0x7f) {
+      bytes++;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code < 0xd800 || code > 0xdfff) {
+      bytes += 3;
+    } else {
+      const next = value.charCodeAt(index + 1);
+      if (code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index++;
+      } else {
+        bytes += 6;
+      }
+    }
+  }
+  return bytes;
+}
+
 export function checkJsonPath(
   path: JsonPath,
   limits: ResolvedJsonStoreLimits,
@@ -124,7 +158,7 @@ export function jsonBudget(limits: ResolvedJsonStoreLimits, offset = 0) {
   function add(value: JsonPrimitive) {
     if (typeof value === 'string')
       enforceJsonLimit(limits, 'maxBytes', bytes + value.length);
-    bytes += utf8Length(JSON.stringify(value));
+    bytes += jsonPrimitiveBytes(value);
     enforceJsonLimit(limits, 'maxBytes', bytes);
   }
   return {

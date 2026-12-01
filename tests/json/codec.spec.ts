@@ -6,7 +6,10 @@ import {
 import { branch, InvalidNodeError, leaf } from '../../src';
 import type { JsonValue } from '../../src/json/types';
 import { checkPortableSnapshotSize } from '../../src/implementations/whole-tree-as-json-text';
-import { resolveJsonStoreLimits } from '../../src/json/limits';
+import {
+  jsonPrimitiveBytes,
+  resolveJsonStoreLimits,
+} from '../../src/json/limits';
 
 test('preserves trailing holes, explicit null, and independently copied objects', () => {
   const array = new Array<JsonValue>(4);
@@ -75,4 +78,27 @@ test('validates explicit branch length and stores literal keys as own properties
     ['constructor', 2],
     ['', 3],
   ]);
+});
+
+test('byte counting agrees with JSON.stringify across UTF-16 code units and primitives', () => {
+  const everyCodeUnit = Array.from({ length: 0x10000 }, (_, index) =>
+    String.fromCharCode(index),
+  ).join('');
+  for (const value of [
+    everyCodeUnit,
+    '\ud800🦊\udc00',
+    '\u000b\n"\\',
+    1e-20,
+    1e21,
+    Number.MIN_VALUE,
+    Number.MAX_VALUE,
+    -0,
+    null,
+    true,
+    false,
+  ]) {
+    expect(jsonPrimitiveBytes(value)).toBe(
+      Buffer.byteLength(JSON.stringify(value)),
+    );
+  }
 });

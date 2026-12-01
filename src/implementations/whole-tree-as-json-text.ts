@@ -11,6 +11,7 @@ import {
   enforceJsonLimit,
   resolveJsonStoreLimits,
   utf8Length,
+  jsonPrimitiveBytes,
 } from '../json/limits';
 import type { JsonStoreLimits, ResolvedJsonStoreLimits } from '../json/limits';
 import { memoryJsonDriver } from './memory_js_map-per-branch';
@@ -145,7 +146,7 @@ export function checkPortableSnapshotSize(
   let bytes = 4; // [1,]
   function visit(node: JsonNode) {
     if (node.kind === 'leaf') {
-      bytes += leafOverhead + utf8Length(JSON.stringify(node.value));
+      bytes += leafOverhead + jsonPrimitiveBytes(node.value);
     } else {
       bytes +=
         node.branchKind.type === 'array'
@@ -153,7 +154,7 @@ export function checkPortableSnapshotSize(
           : objectOverhead;
       bytes += Math.max(0, node.entries.length - 1); // separators between entries
       for (const [key, child] of node.entries) {
-        bytes += 3 + utf8Length(JSON.stringify(key)); // [key,child]
+        bytes += 3 + jsonPrimitiveBytes(key); // [key,child]
         visit(child);
       }
     }

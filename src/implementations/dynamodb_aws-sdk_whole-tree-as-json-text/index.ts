@@ -6,7 +6,7 @@ import {
 } from '../backend-errors';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
-import { resolveJsonStoreLimits } from '../../json/limits';
+import { jsonPrimitiveBytes, resolveJsonStoreLimits } from '../../json/limits';
 import {
   asyncSnapshotJson,
   loadSnapshot,
@@ -308,7 +308,7 @@ async function openDynamoDocument(
     (node) => {
       // A scalar payload alone cannot be larger than either stored format.
       if (node.kind === 'leaf')
-        checkSnapshotBytes(Buffer.byteLength(JSON.stringify(node.value)));
+        checkSnapshotBytes(jsonPrimitiveBytes(node.value));
     },
     options?.snapshotFormat,
     () =>

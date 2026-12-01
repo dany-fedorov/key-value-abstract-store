@@ -197,3 +197,22 @@ test('successful deep JSON traversals do not copy path prefixes', () => {
     }),
   );
 });
+
+test('JSON write and key budgets do not stringify keys or string leaves', () => {
+  const store = createMemoryJsonStore();
+  const stringify = jest.spyOn(JSON, 'stringify');
+  const key = 'sizing-test-🦊';
+  const value = 'sizing-test-\u0000\ud800\n';
+  try {
+    store.set([key], value);
+    expect(store.readSnapshot([key])).toBe(value);
+    expect([...store.childKeys()]).toEqual([key]);
+    expect(
+      stringify.mock.calls.filter(
+        ([input]) => input === key || input === value,
+      ),
+    ).toHaveLength(0);
+  } finally {
+    stringify.mockRestore();
+  }
+});
