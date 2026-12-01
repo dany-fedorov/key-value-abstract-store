@@ -64,6 +64,14 @@ interface WriteQueue {
 const writeQueues = new WeakMap<DynamoJsonClient, Map<string, WriteQueue>>();
 const MAX_ITEM_BYTES = 400 * 1024;
 
+function checkQueueCapacity(
+  queue: WriteQueue | undefined,
+  maxQueuedWrites: number,
+) {
+  if (queue && queue.pending > maxQueuedWrites)
+    throw new DynamoWriteQueueFullError(maxQueuedWrites);
+}
+
 async function withWriteTurn<T>(
   client: DynamoJsonClient,
   id: string,
@@ -76,8 +84,7 @@ async function withWriteTurn<T>(
     tail: Promise.resolve(),
     pending: 0,
   };
-  if (queue.pending > maxQueuedWrites)
-    throw new DynamoWriteQueueFullError(maxQueuedWrites);
+  checkQueueCapacity(queue, maxQueuedWrites);
   queues.set(id, queue);
   queue.pending++;
   const previous = queue.tail;
@@ -304,6 +311,11 @@ async function openDynamoDocument(
         checkSnapshotBytes(Buffer.byteLength(JSON.stringify(node.value)));
     },
     options?.snapshotFormat,
+    () =>
+      checkQueueCapacity(
+        writeQueues.get(client)?.get(queueId),
+        maxQueuedWrites,
+      ),
   );
 }
 

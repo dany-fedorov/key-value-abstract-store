@@ -193,7 +193,11 @@ test('a full local document queue rejects before a request and reopens after com
 
   const first = store.insertChildWithGeneratedKey(['queue'], 'first');
   await expect(
-    store.insertChildWithGeneratedKey(['queue'], 'excess'),
+    store.insertChildWithGeneratedKey(['queue'], {
+      get expensive(): never {
+        throw new Error('payload getter was invoked');
+      },
+    }),
   ).rejects.toMatchObject({
     name: 'DynamoWriteQueueFullError',
     maxQueuedWrites: 0,

@@ -257,6 +257,7 @@ export function asyncSnapshotJson(
   options?: JsonStoreLimits,
   checkInput?: (node: JsonNode) => void,
   format?: SnapshotFormatOptions['snapshotFormat'],
+  checkWriteCapacity?: () => void,
 ): AsyncJsonStoreView {
   const limits = resolveJsonStoreLimits(options);
   return asyncSnapshotView(
@@ -265,6 +266,7 @@ export function asyncSnapshotJson(
     textCodec(onScalar, limits, format),
     limits,
     checkInput,
+    checkWriteCapacity,
   );
 }
 
@@ -274,6 +276,7 @@ export function asyncSnapshotView<Snapshot>(
   codec: SnapshotCodec<Snapshot>,
   limits: ResolvedJsonStoreLimits,
   checkInput?: (node: JsonNode) => void,
+  checkWriteCapacity?: () => void,
 ): AsyncJsonStoreView {
   const cache = snapshotCache(codec);
   const view = async () => cache.read(await read());
@@ -286,6 +289,7 @@ export function asyncSnapshotView<Snapshot>(
   }
   return asyncJsonView(
     {
+      ...(checkWriteCapacity ? { checkWriteCapacity } : {}),
       async inspect(path) {
         return (await view()).inspect(path);
       },
@@ -296,12 +300,14 @@ export function asyncSnapshotView<Snapshot>(
         return (await view()).readSubtree(path);
       },
       async set(path, node) {
+        checkWriteCapacity?.();
         return mutate(edits.set(path, node));
       },
       async delete(path) {
         return path.length > 0 && mutate(edits.delete(path));
       },
       async push(path, node) {
+        checkWriteCapacity?.();
         return mutate(edits.push(path, node));
       },
     },

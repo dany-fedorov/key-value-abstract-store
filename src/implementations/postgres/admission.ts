@@ -45,6 +45,22 @@ export function postgresSettings(
 
 const queues = new WeakMap<PostgresRowDatabase, Map<string, Set<() => void>>>();
 
+export function checkDocumentWriteCapacity(
+  pool: PostgresRowDatabase,
+  id: string,
+  settings: PostgresSettings,
+): void {
+  checkQueueCapacity(queues.get(pool)?.get(id), settings);
+}
+
+function checkQueueCapacity(
+  queue: Set<() => void> | undefined,
+  settings: PostgresSettings,
+) {
+  if (queue && queue.size >= settings.maxQueuedWrites)
+    throw new KvasError('PostgreSQL document write queue is full');
+}
+
 export async function withDocumentAdmission<T>(
   pool: PostgresRowDatabase,
   id: string,
@@ -59,8 +75,7 @@ export async function withDocumentAdmission<T>(
   let queue = documents.get(id);
   if (queue) {
     const waiting = queue;
-    if (waiting.size >= settings.maxQueuedWrites)
-      throw new KvasError('PostgreSQL document write queue is full');
+    checkQueueCapacity(waiting, settings);
     await new Promise<void>((resolve, reject) => {
       const start = () => {
         clearTimeout(timer);

@@ -4,7 +4,11 @@ import {
   enforceJsonLimit,
   resolveJsonStoreLimits,
 } from '../../json/limits';
-import { withDocumentAdmission, defaultPostgresSettings } from './admission';
+import {
+  checkDocumentWriteCapacity,
+  withDocumentAdmission,
+  defaultPostgresSettings,
+} from './admission';
 import type { PostgresSettings } from './admission';
 import { maximumDecimalKey } from './decimal-keys';
 import { normalizeJsonNode } from '../../json/codec';
@@ -31,7 +35,10 @@ import { lookup, lookupPathRows } from './read';
 import { rowTransaction, WRITE_TRANSACTION } from './session';
 import type { PostgresQueries, PostgresRowDatabase } from './session';
 
-type Writer = Pick<AsyncJsonDriver, 'set' | 'delete' | 'push'>;
+type Writer = Pick<
+  AsyncJsonDriver,
+  'set' | 'delete' | 'push' | 'checkWriteCapacity'
+>;
 
 export function postgresWriter(
   pool: PostgresRowDatabase,
@@ -40,6 +47,9 @@ export function postgresWriter(
   limits = resolveJsonStoreLimits(),
   settings: PostgresSettings = defaultPostgresSettings,
 ): Writer {
+  const checkWriteCapacity = () =>
+    checkDocumentWriteCapacity(pool, rootId, settings);
+
   function write<T>(
     operation: (client: PostgresQueries) => Promise<T>,
   ): Promise<T> {
@@ -137,9 +147,11 @@ export function postgresWriter(
   }
 
   return {
+    checkWriteCapacity,
     async set(path, input) {
       if (!path.length) throw new RootReplacementError();
       checkJsonPath(path, limits);
+      checkWriteCapacity();
       const node = normalizeJsonNode(input, limits, path.length);
       checkJsonSubtreePaths(node, path, limits);
       await write(async (client) => {
@@ -173,6 +185,7 @@ export function postgresWriter(
     },
     async push(path, input) {
       checkJsonPath(path, limits);
+      checkWriteCapacity();
       const node = normalizeJsonNode(input, limits, path.length + 1);
       return write(async (client) => {
         const parent = await ensureBranch(client, path, 0);

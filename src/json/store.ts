@@ -183,6 +183,8 @@ export interface AsyncJsonStoreView extends AsyncJsonStore {
 export interface AsyncJsonDriver
   extends AsyncAllocatingDriver<JsonKey, JsonPrimitive, JsonBranch> {
   readSubtree(path: JsonPath): Promise<JsonNode | undefined>;
+  /** Optionally reject a saturated write queue before encoding a value. */
+  checkWriteCapacity?(): void;
 }
 
 export function asyncJsonView(
@@ -208,6 +210,7 @@ export function asyncJsonView(
     ) => {
       const absolute = [...prefix, ...parentPath];
       checkJsonPath(absolute, limits);
+      driver.checkWriteCapacity?.();
       return driver.push(
         absolute,
         encodeJson(value, limits, absolute.length + 1),
@@ -228,6 +231,7 @@ export function asyncJsonView(
         const absolute = [...prefix, ...path];
         if (!absolute.length) throw new RootReplacementError();
         checkJsonPath(absolute, limits);
+        driver.checkWriteCapacity?.();
         return driver.set(absolute, encodeJson(value, limits, absolute.length));
       },
       async delete(path) {

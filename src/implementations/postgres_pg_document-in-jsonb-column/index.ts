@@ -13,7 +13,11 @@ import { toJsonOptions } from '../../json/types';
 import { DocumentMissingError } from '../../tree/errors';
 import { encodeRootId } from '../postgres_pg_row-per-node';
 import type { PostgresJsonStoreOptions } from '../postgres_pg_row-per-node';
-import { postgresSettings, withDocumentAdmission } from '../postgres/admission';
+import {
+  checkDocumentWriteCapacity,
+  postgresSettings,
+  withDocumentAdmission,
+} from '../postgres/admission';
 import { fromJsonbColumns, toJsonbColumns } from './codec';
 import type { JsonbColumns } from './codec';
 import {
@@ -49,11 +53,12 @@ export async function openPostgresJsonbDocument(
   options: PostgresJsonStoreOptions,
 ): Promise<AsyncJsonStoreView> {
   const id = encodeRootId(options.documentId);
+  const admissionId = 'jsonb:' + id;
   const config = toJsonOptions(options);
   const settings = postgresSettings(options);
   const limits = resolveJsonStoreLimits(config.limits);
   function write<T>(operation: (client: PostgresClient) => Promise<T>) {
-    return withDocumentAdmission(pool, 'jsonb:' + id, settings, () =>
+    return withDocumentAdmission(pool, admissionId, settings, () =>
       transaction(pool, WRITE_TRANSACTION, operation, true, settings),
     );
   }
@@ -148,6 +153,8 @@ export async function openPostgresJsonbDocument(
       matches: (left, right) => left[0] === right[0] && left[1] === right[1],
     },
     limits,
+    undefined,
+    () => checkDocumentWriteCapacity(pool, admissionId, settings),
   );
 }
 

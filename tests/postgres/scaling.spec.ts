@@ -269,3 +269,23 @@ test('subtree inserts batch across depths and do not echo leaf data', async () =
   expect(t.largestResult()).toBeLessThan(10);
   expect(await store.readSnapshot(['wide', 'k4999'])).toBe(4999);
 });
+
+test('a saturated PostgreSQL document rejects writes before reading their payload', async () => {
+  const store = await openOrCreatePostgresJsonStore(pool, {
+    documentId: rootId(),
+    maxQueuedWrites: 0,
+  });
+  const first = store.set(['first'], true);
+  try {
+    await expect(
+      store.set(['queued'], {
+        get expensive(): never {
+          throw new Error('payload getter was invoked');
+        },
+      }),
+    ).rejects.toThrow('write queue is full');
+  } finally {
+    await first;
+  }
+  expect(await store.readSnapshot()).toEqual({ first: true });
+});
