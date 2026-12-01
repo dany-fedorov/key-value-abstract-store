@@ -207,3 +207,31 @@ test('reads PostgreSQL expanded decimals and escaped Unicode fallback under boun
   await store.set([0], text);
   expect(await store.readSnapshot([0])).toBe(text);
 });
+
+test('unchanged JSONB rows skip conversion and external SQL changes invalidate the cache', async () => {
+  const documentId = newId();
+  const store = await openPostgresJsonbDocument(pool, {
+    documentId,
+    seedIfMissing: { 'cached-body': 'before' },
+  });
+  expect(await store.readSnapshot(['cached-body'])).toBe('before');
+
+  const parse = jest.spyOn(JSON, 'parse');
+  try {
+    expect(await store.readSnapshot(['cached-body'])).toBe('before');
+    expect(
+      parse.mock.calls.some(([text]) => text.includes('"cached-body"')),
+    ).toBe(false);
+
+    await pool.query(
+      `UPDATE kvas.jsonb_documents SET document = '{"cached-body":"after"}' WHERE root_id = $1`,
+      [JSON.stringify(documentId)],
+    );
+    expect(await store.readSnapshot(['cached-body'])).toBe('after');
+    expect(
+      parse.mock.calls.some(([text]) => text.includes('"cached-body"')),
+    ).toBe(true);
+  } finally {
+    parse.mockRestore();
+  }
+});

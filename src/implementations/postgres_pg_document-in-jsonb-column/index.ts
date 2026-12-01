@@ -1,8 +1,13 @@
 import { defineStorageAdapter } from '../../storage-adapter';
 import { KvasError } from '../../core/kvas-errors';
 import { JsonStoreLimitError, resolveJsonStoreLimits } from '../../json/limits';
-import { asyncSnapshotJson, seedSnapshot } from '../whole-tree-as-json-text';
-import type { SnapshotChange } from '../whole-tree-as-json-text';
+import {
+  asyncSnapshotView,
+  loadSnapshot,
+  seedSnapshotRoot,
+} from '../whole-tree-as-json-text';
+import type { SnapshotEdit } from '../whole-tree-as-json-text';
+import { memoryJsonDriver } from '../memory_js_map-per-branch';
 import type { AsyncJsonStoreView } from '../../json/store';
 import { toJsonOptions } from '../../json/types';
 import { DocumentMissingError } from '../../tree/errors';
@@ -10,6 +15,7 @@ import { encodeRootId } from '../postgres_pg_row-per-node';
 import type { PostgresJsonStoreOptions } from '../postgres_pg_row-per-node';
 import { postgresSettings, withDocumentAdmission } from '../postgres/admission';
 import { fromJsonbColumns, toJsonbColumns } from './codec';
+import type { JsonbColumns } from './codec';
 import {
   READ_SNAPSHOT,
   transaction,
@@ -55,13 +61,24 @@ export async function openPostgresJsonbDocument(
   // Its portable snapshot leaf takes at least 27. Delimiters, whitespace and
   // escaping a snapshot as a JSONB string also fit this conservative bound.
   const maxWireBytes = Math.min(2147483647, 16 * limits.maxBytes);
-  async function read(client: PostgresClient, lock: boolean) {
+  async function read(
+    client: PostgresClient,
+    lock: boolean,
+  ): Promise<JsonbColumns> {
+    // Evaluate the conversion after the row lock returns the current version.
     const result = await client.query(
-      `SELECT
-         CASE WHEN octet_length(document::text) <= $2::integer THEN document::text END AS document,
-         CASE WHEN octet_length(sparse_arrays::text) <= $2::integer THEN sparse_arrays::text END AS sparse_arrays
-       FROM kvas.jsonb_documents WHERE root_id = $1` +
-        (lock ? ' FOR UPDATE' : ''),
+      `WITH stored AS (
+         SELECT document, sparse_arrays FROM kvas.jsonb_documents WHERE root_id = $1${
+           lock ? ' FOR UPDATE' : ''
+         }
+       )
+       SELECT
+         CASE WHEN octet_length(body.document) <= $2::integer THEN body.document END AS document,
+         CASE WHEN octet_length(body.sparse_arrays) <= $2::integer THEN body.sparse_arrays END AS sparse_arrays
+       FROM stored
+       CROSS JOIN LATERAL (
+         SELECT stored.document::text AS document, stored.sparse_arrays::text AS sparse_arrays OFFSET 0
+       ) body`,
       [id, maxWireBytes],
     );
     const row = result.rows[0];
@@ -71,16 +88,12 @@ export async function openPostgresJsonbDocument(
       );
     if (row['document'] === null || row['sparse_arrays'] === null)
       throw new JsonStoreLimitError('maxBytes', limits.maxBytes);
-    return fromJsonbColumns(
-      row['document'] as string,
-      row['sparse_arrays'] as string,
-      limits,
-    );
+    return [row['document'] as string, row['sparse_arrays'] as string];
   }
-  async function save(client: PostgresClient, snapshot: string) {
+  async function save(client: PostgresClient, snapshot: JsonbColumns) {
     const updated = await client.query(
       'UPDATE kvas.jsonb_documents SET document = $2::jsonb, sparse_arrays = $3::jsonb WHERE root_id = $1',
-      [id, ...toJsonbColumns(snapshot)],
+      [id, ...snapshot],
     );
     if (updated.rowCount !== 1)
       throw new KvasError(
@@ -94,7 +107,10 @@ export async function openPostgresJsonbDocument(
       [id],
     );
     if (result.rows.length) {
-      await save(client, seedSnapshot({ initial: config.initial, limits }));
+      await save(
+        client,
+        toJsonbColumns(seedSnapshotRoot(config.initial, limits), limits),
+      );
       return;
     }
     const existing = await client.query(
@@ -106,7 +122,7 @@ export async function openPostgresJsonbDocument(
         'KVAS PostgreSQL JSONB document was not created',
       );
   });
-  return asyncSnapshotJson(
+  return asyncSnapshotView<JsonbColumns>(
     () =>
       transaction(
         pool,
@@ -115,13 +131,22 @@ export async function openPostgresJsonbDocument(
         false,
         settings,
       ),
-    <T>(edit: (snapshot: string) => SnapshotChange<T>) =>
+    <T>(edit: SnapshotEdit<T, JsonbColumns>) =>
       write(async (client) => {
         const change = edit(await read(client, true));
         if (change.snapshot !== undefined) await save(client, change.snapshot);
         return change.result;
       }),
-    config.onScalar,
+    {
+      load(columns) {
+        const node = fromJsonbColumns(columns, limits);
+        return typeof node === 'string'
+          ? loadSnapshot(node, config.onScalar, limits)
+          : memoryJsonDriver({ onScalar: config.onScalar, limits }, node);
+      },
+      save: (node) => toJsonbColumns(node, limits),
+      matches: (left, right) => left[0] === right[0] && left[1] === right[1],
+    },
     limits,
   );
 }

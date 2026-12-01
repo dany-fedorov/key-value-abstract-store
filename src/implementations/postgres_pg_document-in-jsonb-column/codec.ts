@@ -4,6 +4,10 @@ import { isArrayIndex, MAX_ARRAY_LENGTH } from '../../json/policy';
 import type { JsonKey, JsonNode, JsonValue } from '../../json/types';
 import { StoreFormatError } from '../../tree/errors';
 import { branch, leaf } from '../../tree/types';
+import {
+  checkPortableSnapshotSize,
+  serializeSnapshot,
+} from '../whole-tree-as-json-text';
 
 // In Unicode mode a paired surrogate matches its astral code point.
 const unsupportedText = /[\u0000\ud800-\udfff]/u;
@@ -12,9 +16,13 @@ const unsupportedText = /[\u0000\ud800-\udfff]/u;
 // has its logical length; ancestors use null and only name affected children.
 type SparseMetadata = [number | null, { [key: string]: SparseMetadata }];
 
-export function toJsonbColumns(snapshot: string): [string, string] {
-  // Input is an already validated KVAS v1 snapshot produced by the shared editor.
-  const [, root] = JSON.parse(snapshot) as [1, JsonNode];
+export type JsonbColumns = readonly [document: string, sparseArrays: string];
+
+export function toJsonbColumns(
+  root: JsonNode,
+  limits: ResolvedJsonStoreLimits,
+): JsonbColumns {
+  checkPortableSnapshotSize(root, limits);
   let needsSnapshot = false;
   function body(node: JsonNode): [JsonValue, SparseMetadata | undefined] {
     if (node.kind === 'leaf') {
@@ -44,7 +52,7 @@ export function toJsonbColumns(snapshot: string): [string, string] {
   }
   const [document, metadata] = body(root);
   return needsSnapshot
-    ? [JSON.stringify(snapshot), '[]']
+    ? [JSON.stringify(serializeSnapshot(root, limits)), '[]']
     : [JSON.stringify(document), JSON.stringify(metadata ?? [])];
 }
 
@@ -59,10 +67,9 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 export function fromJsonbColumns(
-  document: string,
-  sparseArrays: string,
+  [document, sparseArrays]: JsonbColumns,
   limits: ResolvedJsonStoreLimits,
-): string {
+): JsonNode | string {
   const root: unknown = JSON.parse(document);
   const metadata: unknown = JSON.parse(sparseArrays);
   const hasMetadata = !(Array.isArray(metadata) && metadata.length === 0);
@@ -138,8 +145,7 @@ export function fromJsonbColumns(
       entries,
     );
   }
-  return JSON.stringify([
-    1,
-    visit(root, hasMetadata ? metadata : undefined, 0),
-  ]);
+  const node = visit(root, hasMetadata ? metadata : undefined, 0);
+  checkPortableSnapshotSize(node, limits);
+  return node;
 }

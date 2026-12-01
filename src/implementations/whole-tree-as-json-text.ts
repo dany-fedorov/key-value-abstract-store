@@ -3,6 +3,7 @@ import {
   RootReplacementError,
   StoreFormatError,
 } from '../tree/errors';
+import { branch, leaf } from '../tree/types';
 import type { Path } from '../tree/types';
 import { encodeJson, normalizeJsonNode } from '../json/codec';
 import {
@@ -29,11 +30,17 @@ import type {
 
 export function seedSnapshot(options?: JsonOptions): string {
   const limits = resolveJsonStoreLimits(options?.limits);
-  const value = options?.initial;
+  return serializeSnapshot(seedSnapshotRoot(options?.initial, limits), limits);
+}
+
+export function seedSnapshotRoot(
+  value: JsonOptions['initial'],
+  limits: ResolvedJsonStoreLimits,
+): JsonNode {
   const root = encodeJson(value === undefined ? {} : value, limits);
   if (root.kind === 'leaf')
     throw new InvalidNodeError('A JSON root must be an object or an array');
-  return serializeSnapshot(root, limits);
+  return root;
 }
 
 export function loadSnapshot(
@@ -65,9 +72,9 @@ export function loadSnapshot(
   }
 }
 
-export interface SnapshotChange<T> {
+export interface SnapshotChange<T, Snapshot = string> {
   result: T;
-  snapshot?: string;
+  snapshot?: Snapshot;
 }
 
 function checkSnapshotSize(
@@ -78,7 +85,7 @@ function checkSnapshotSize(
   enforceJsonLimit(limits, 'maxBytes', utf8Length(snapshot));
 }
 
-function serializeSnapshot(
+export function serializeSnapshot(
   root: JsonNode | undefined,
   limits: ResolvedJsonStoreLimits,
 ): string {
@@ -87,14 +94,59 @@ function serializeSnapshot(
   return snapshot;
 }
 
-function snapshotReader(
+const leafOverhead = JSON.stringify(leaf(null)).length - 4;
+const objectOverhead = JSON.stringify(branch({ type: 'object' }, [])).length;
+const arrayOverhead =
+  JSON.stringify(branch({ type: 'array', length: 0 }, [])).length - 1;
+
+/** Applies the v1 byte budget to a normalized tree without building the v1 string. */
+export function checkPortableSnapshotSize(
+  root: JsonNode,
+  limits: ResolvedJsonStoreLimits,
+): void {
+  let bytes = 4; // [1,]
+  function visit(node: JsonNode) {
+    if (node.kind === 'leaf') {
+      bytes += leafOverhead + utf8Length(JSON.stringify(node.value));
+    } else {
+      bytes +=
+        node.branchKind.type === 'array'
+          ? arrayOverhead + String(node.branchKind.length).length
+          : objectOverhead;
+      bytes += Math.max(0, node.entries.length - 1); // separators between entries
+      for (const [key, child] of node.entries) {
+        bytes += 3 + utf8Length(JSON.stringify(key)); // [key,child]
+        visit(child);
+      }
+    }
+    enforceJsonLimit(limits, 'maxBytes', bytes);
+  }
+  visit(root);
+}
+
+interface SnapshotCodec<Snapshot> {
+  load(snapshot: Snapshot): SyncJsonDriver;
+  save(root: JsonNode): Snapshot;
+  matches(left: Snapshot, right: Snapshot): boolean;
+}
+
+function textCodec(
   onScalar: JsonOptions['onScalar'],
   limits: ResolvedJsonStoreLimits,
-) {
-  let cached: { snapshot: string; driver: SyncJsonDriver } | undefined;
-  return (snapshot: string): SyncJsonDriver => {
-    if (cached?.snapshot === snapshot) return cached.driver;
-    const driver = loadSnapshot(snapshot, onScalar, limits);
+): SnapshotCodec<string> {
+  return {
+    load: (snapshot) => loadSnapshot(snapshot, onScalar, limits),
+    save: (root) => serializeSnapshot(root, limits),
+    matches: (left, right) => left === right,
+  };
+}
+
+function snapshotReader<Snapshot>(codec: SnapshotCodec<Snapshot>) {
+  let cached: { snapshot: Snapshot; driver: SyncJsonDriver } | undefined;
+  return (snapshot: Snapshot): SyncJsonDriver => {
+    if (cached && codec.matches(cached.snapshot, snapshot))
+      return cached.driver;
+    const driver = codec.load(snapshot);
     cached = { snapshot, driver };
     return driver;
   };
@@ -107,9 +159,10 @@ export function syncSnapshotJson(
   options?: JsonStoreLimits,
 ): SyncJsonStoreView {
   const limits = resolveJsonStoreLimits(options);
-  const parse = snapshotReader(onScalar, limits);
+  const codec = textCodec(onScalar, limits);
+  const parse = snapshotReader(codec);
   const view = () => parse(read());
-  const edits = snapshotEdits(onScalar, limits);
+  const edits = snapshotEdits(codec, limits);
   return syncJsonView(
     {
       inspect: (path) => view().inspect(path),
@@ -131,9 +184,25 @@ export function asyncSnapshotJson(
   checkInput?: (node: JsonNode) => void,
 ): AsyncJsonStoreView {
   const limits = resolveJsonStoreLimits(options);
-  const parse = snapshotReader(onScalar, limits);
+  return asyncSnapshotView(
+    read,
+    update,
+    textCodec(onScalar, limits),
+    limits,
+    checkInput,
+  );
+}
+
+export function asyncSnapshotView<Snapshot>(
+  read: () => Promise<Snapshot>,
+  update: <T>(edit: SnapshotEdit<T, Snapshot>) => Promise<T>,
+  codec: SnapshotCodec<Snapshot>,
+  limits: ResolvedJsonStoreLimits,
+  checkInput?: (node: JsonNode) => void,
+): AsyncJsonStoreView {
+  const parse = snapshotReader(codec);
   const view = async () => parse(await read());
-  const edits = snapshotEdits(onScalar, limits, checkInput);
+  const edits = snapshotEdits(codec, limits, checkInput);
   return asyncJsonView(
     {
       async inspect(path) {
@@ -159,42 +228,45 @@ export function asyncSnapshotJson(
   );
 }
 
-function snapshotEdits(
-  onScalar: JsonOptions['onScalar'],
+function snapshotEdits<Snapshot>(
+  codec: SnapshotCodec<Snapshot>,
   limits: ResolvedJsonStoreLimits,
   checkInput?: (node: JsonNode) => void,
 ) {
-  function changed<T>(driver: SyncJsonDriver, result: T): SnapshotChange<T> {
+  function changed<T>(
+    driver: SyncJsonDriver,
+    result: T,
+  ): SnapshotChange<T, Snapshot> {
     return {
       result,
-      snapshot: serializeSnapshot(driver.readSubtree([]), limits),
+      snapshot: codec.save(driver.readSubtree([])!),
     };
   }
   return {
-    set(path: Path<JsonKey>, node: JsonNode): SnapshotEdit<void> {
+    set(path: Path<JsonKey>, node: JsonNode): SnapshotEdit<void, Snapshot> {
       if (!path.length) throw new RootReplacementError();
       checkJsonPath(path, limits);
       const input = normalizeJsonNode(node, limits, path.length);
       checkInput?.(input);
       return (current) => {
-        const driver = loadSnapshot(current, onScalar, limits);
+        const driver = codec.load(current);
         driver.set(path, input);
         return changed(driver, undefined);
       };
     },
-    delete(path: Path<JsonKey>): SnapshotEdit<boolean> {
+    delete(path: Path<JsonKey>): SnapshotEdit<boolean, Snapshot> {
       checkJsonPath(path, limits);
       return (current) => {
-        const driver = loadSnapshot(current, onScalar, limits);
+        const driver = codec.load(current);
         return driver.delete(path) ? changed(driver, true) : { result: false };
       };
     },
-    push(path: Path<JsonKey>, node: JsonNode): SnapshotEdit<JsonKey> {
+    push(path: Path<JsonKey>, node: JsonNode): SnapshotEdit<JsonKey, Snapshot> {
       checkJsonPath(path, limits);
       const input = normalizeJsonNode(node, limits, path.length + 1);
       checkInput?.(input);
       return (current) => {
-        const driver = loadSnapshot(current, onScalar, limits);
+        const driver = codec.load(current);
         return changed(driver, driver.push(path, input));
       };
     },
@@ -204,7 +276,9 @@ function snapshotEdits(
 /** Apply the edit to the latest committed text. Publish its optional replacement
  * and return its result atomically. A failed edit must leave the old text intact.
  * Optimistic backends may re-run an edit on a newer snapshot before committing. */
-export type SnapshotEdit<T> = (current: string) => SnapshotChange<T>;
+export type SnapshotEdit<T, Snapshot = string> = (
+  current: Snapshot,
+) => SnapshotChange<T, Snapshot>;
 
 export interface SyncJsonSnapshotStorage {
   read(): string;

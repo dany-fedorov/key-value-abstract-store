@@ -5,6 +5,8 @@ import {
 } from '../../src/json/codec';
 import { branch, InvalidNodeError, leaf } from '../../src';
 import type { JsonValue } from '../../src/json/types';
+import { checkPortableSnapshotSize } from '../../src/implementations/whole-tree-as-json-text';
+import { resolveJsonStoreLimits } from '../../src/json/limits';
 
 test('preserves trailing holes, explicit null, and independently copied objects', () => {
   const array = new Array<JsonValue>(4);
@@ -40,6 +42,24 @@ test('materializes large sparse arrays with independent lengths and own entries'
   const empty = decodeJson(branch({ type: 'array', length }, []));
   expect(empty).toHaveLength(length);
   expect(Object.keys(empty as JsonValue[])).toEqual([]);
+});
+
+test('portable byte estimates match v1 serialization for sparse arrays and escaped keys', () => {
+  const node = encodeJson({
+    ['emoji😀\u0000\ud800"']: [null, , -1.25e30, '\\quoted\n'],
+    empty: {},
+    dense: [true, false],
+  });
+  const maxBytes = Buffer.byteLength(JSON.stringify([1, node]));
+  expect(() =>
+    checkPortableSnapshotSize(node, resolveJsonStoreLimits({ maxBytes })),
+  ).not.toThrow();
+  expect(() =>
+    checkPortableSnapshotSize(
+      node,
+      resolveJsonStoreLimits({ maxBytes: maxBytes - 1 }),
+    ),
+  ).toThrow(expect.objectContaining({ limit: 'maxBytes' }));
 });
 
 test('validates explicit branch length and stores literal keys as own properties', () => {
