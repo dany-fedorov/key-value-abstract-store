@@ -33,7 +33,7 @@ function utf8Size(column: 'n.payload' | 'payload' | 'segment') {
 
 type Reader = Pick<AsyncJsonDriver, 'inspect' | 'keys' | 'readSubtree'>;
 
-export async function lookup(
+export async function lookupPathRows(
   client: PostgresQueries,
   rootId: string,
   path: Path<JsonKey>,
@@ -70,8 +70,19 @@ export async function lookup(
   );
   if (!rows.length)
     throw new DocumentMissingError('KVAS PostgreSQL root no longer exists');
+  return rows as unknown as (NodeRow & { bytes?: number })[];
+}
+
+export async function lookup(
+  client: PostgresQueries,
+  rootId: string,
+  path: Path<JsonKey>,
+  limits: ResolvedJsonStoreLimits,
+  readValue = false,
+) {
+  const rows = await lookupPathRows(client, rootId, path, limits, readValue);
   for (let i = 0; i < path.length; i++) {
-    const row = rows[i] as unknown as NodeRow | undefined;
+    const row = rows[i];
     if (!row || row.tag === 'leaf') {
       validateJsonPath(path);
       return undefined;
@@ -81,7 +92,7 @@ export async function lookup(
   const target = rows[path.length];
   if (!target) return undefined;
   enforceJsonLimit(limits, 'maxBytes', Number(target['bytes']));
-  return target as unknown as NodeRow;
+  return target;
 }
 
 async function subtree(

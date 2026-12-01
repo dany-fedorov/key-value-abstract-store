@@ -16,13 +16,17 @@ import {
   validateJsonKey,
 } from '../../json/policy';
 import type { AsyncJsonDriver } from '../../json/store';
-import type { JsonKey, JsonOptions } from '../../json/types';
+import type { JsonBranch, JsonKey, JsonOptions } from '../../json/types';
 import { DocumentMissingError, RootReplacementError } from '../../tree/errors';
-import { branch } from '../../tree/types';
 import type { Path } from '../../tree/types';
-import { branchKind, childNode, insertSubtree, rootNode } from './nodes';
+import {
+  branchKind,
+  childNode,
+  insertBranchChain,
+  insertSubtree,
+} from './nodes';
 import type { NodeRow } from './nodes';
-import { lookup } from './read';
+import { lookup, lookupPathRows } from './read';
 import { rowTransaction, WRITE_TRANSACTION } from './session';
 import type { PostgresQueries, PostgresRowDatabase } from './session';
 
@@ -87,40 +91,48 @@ export function postgresWriter(
     path: Path<JsonKey>,
     nextKey: JsonKey,
   ): Promise<NodeRow> {
-    let parent = await rootNode(client, rootId);
-    for (const [index, key] of path.entries()) {
+    const rows = await lookupPathRows(client, rootId, path, limits);
+    let parent = rows[0]!;
+    let index = 0;
+    for (; index < path.length; index++) {
+      const key = path[index]!;
       const prefix = path.slice(0, index + 1);
       validateJsonKey(branchKind(parent), key, prefix);
-      const child = await childNode(client, rootId, parent.id, key);
-      if (child && child.tag !== 'leaf') {
-        parent = child;
-        continue;
-      }
-      if (child) {
+      const child = rows[index + 1];
+      if (!child) break;
+      if (child.tag === 'leaf') {
         if (onScalar === 'error') rejectBlockingScalar(prefix);
         await remove(client, child.id);
+        break;
       }
-      const followingKey =
-        index + 1 === path.length ? nextKey : (path[index + 1] as JsonKey);
-      const kind = jsonParentKind(prefix, followingKey);
-      const id = await insertSubtree(
-        client,
-        rootId,
-        parent.id,
-        key,
-        branch(kind, []),
-      );
-      await inserted(client, parent, key);
-      parent = {
-        id,
-        parent_id: parent.id,
-        segment: JSON.stringify(key),
-        tag: kind.type,
-        payload: null,
-        array_length: kind.type === 'array' ? String(kind.length) : null,
-      };
+      parent = child;
     }
-    return parent;
+    if (index === path.length) return parent;
+
+    const firstKey = path[index]!;
+    const branches: { key: JsonKey; kind: JsonBranch }[] = [];
+    for (; index < path.length; index++) {
+      const key = path[index]!;
+      const createsFinalParent = index + 1 === path.length;
+      const followingKey = createsFinalParent ? nextKey : path[index + 1]!;
+      const prefix = path.slice(0, index + 1);
+      let kind = jsonParentKind(prefix, followingKey);
+      if (!createsFinalParent) {
+        validateJsonKey(kind, followingKey, path.slice(0, index + 2));
+        kind = jsonKindAfterInsert(kind, followingKey);
+        if (kind.type === 'array')
+          enforceJsonLimit(limits, 'maxArrayLength', kind.length);
+      }
+      branches.push({ key, kind });
+    }
+    const deepest = await insertBranchChain(
+      client,
+      rootId,
+      parent.id,
+      branches,
+    );
+    await inserted(client, parent, firstKey);
+    return deepest;
   }
 
   return {

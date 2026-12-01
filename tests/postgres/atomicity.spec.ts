@@ -120,7 +120,7 @@ test('a SQL failure after parent insertion rolls back the whole write', async ()
         const client = await pool.connect();
         return {
           query(sql, args) {
-            if (sql.startsWith('INSERT INTO kvas.nodes') && ++inserts === 2) {
+            if (sql.includes('INSERT INTO kvas.nodes') && ++inserts === 2) {
               return client.query('SELECT 1 / 0');
             }
             return client.query(sql, args);

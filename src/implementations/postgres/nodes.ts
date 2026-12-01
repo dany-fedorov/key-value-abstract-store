@@ -1,4 +1,4 @@
-import { DocumentMissingError, StoreFormatError } from '../../tree/errors';
+import { StoreFormatError } from '../../tree/errors';
 import { KvasError } from '../../core/kvas-errors';
 import { isArrayIndex } from '../../json/policy';
 import type {
@@ -63,20 +63,6 @@ export function storedScalar(encoded: string | null): JsonPrimitive {
 /** Metadata used by write traversal. Reading an old payload is unnecessary for replacement. */
 const metadataColumns =
   'id::text, parent_id::text, NULL::text AS segment, tag, NULL::text AS payload, array_length::text';
-export async function rootNode(
-  client: PostgresQueries,
-  rootId: string,
-): Promise<NodeRow> {
-  const result = await client.query(
-    `SELECT ${metadataColumns} FROM kvas.nodes WHERE root_id = $1 AND parent_id IS NULL`,
-    [rootId],
-  );
-  const row = result.rows[0];
-  if (!row)
-    throw new DocumentMissingError('KVAS PostgreSQL root no longer exists');
-  return row as unknown as NodeRow;
-}
-
 export async function childNode(
   client: PostgresQueries,
   rootId: string,
@@ -89,6 +75,46 @@ export async function childNode(
     [rootId, parent, JSON.stringify(key)],
   );
   return result.rows[0] as unknown as NodeRow | undefined;
+}
+
+/** Seeds a missing path in one statement, with parents and children linked by their reserved IDs. */
+export async function insertBranchChain(
+  client: PostgresQueries,
+  rootId: string,
+  parent: string,
+  branches: readonly { key: JsonKey; kind: JsonBranch }[],
+): Promise<NodeRow> {
+  const { rows } = await client.query(
+    `WITH reserved AS (
+      SELECT nextval(pg_get_serial_sequence('kvas.nodes', 'id')) AS id,
+        segment, tag, array_length, position
+      FROM unnest($3::text[], $4::text[], $5::bigint[]) WITH ORDINALITY
+        AS input(segment, tag, array_length, position)
+    ), inserted AS (
+      INSERT INTO kvas.nodes (id, root_id, parent_id, segment, tag, array_length)
+      OVERRIDING SYSTEM VALUE
+      SELECT child.id, $1, coalesce(parent.id, $2::bigint),
+        child.segment, child.tag, child.array_length
+      FROM reserved child LEFT JOIN reserved parent ON parent.position = child.position - 1
+      ORDER BY child.position
+      RETURNING id, parent_id, segment, tag, array_length
+    )
+    SELECT inserted.id::text, inserted.parent_id::text, inserted.segment,
+      inserted.tag, inserted.array_length::text, NULL::text AS payload,
+      (SELECT count(*)::text FROM inserted) AS inserted_count
+    FROM reserved JOIN inserted USING (id) WHERE reserved.position = cardinality($3::text[])`,
+    [
+      rootId,
+      parent,
+      branches.map(({ key }) => JSON.stringify(key)),
+      branches.map(({ kind }) => kind.type),
+      branches.map(({ kind }) => (kind.type === 'array' ? kind.length : null)),
+    ],
+  );
+  const deepest = rows[0];
+  if (!deepest || Number(deepest['inserted_count']) !== branches.length)
+    throw new KvasError('KVAS node insert did not return its ID');
+  return deepest as unknown as NodeRow;
 }
 
 export async function insertSubtree(

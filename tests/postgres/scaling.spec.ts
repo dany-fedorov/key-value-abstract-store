@@ -191,3 +191,36 @@ test('repeat schema installation preserves the decimal index without issuing ind
   expect(rows).toEqual([{ present: true }]);
   expect(t.statements.some((sql) => sql.includes('CREATE INDEX'))).toBe(false);
 });
+
+test('deep writes resolve and create a mixed path in a bounded number of queries', async () => {
+  const t = trace();
+  const store = await openOrCreatePostgresJsonStore(t.observed, {
+    documentId: rootId(),
+    whenScalarBlocksWrite: 'replace',
+    seedIfMissing: { items: [false] },
+  });
+  const path = [
+    'items',
+    0,
+    ...Array.from({ length: 120 }, (_, i) => (i % 2 === 0 ? 'child' : 2)),
+  ];
+  t.reset();
+  await store.set(path, 'created');
+  expect(t.statements.length).toBeLessThan(14);
+  t.reset();
+  await store.set(path, 'updated');
+  expect(t.statements.length).toBeLessThan(14);
+  expect(await store.readSnapshot(path)).toBe('updated');
+  const parent = path.slice(0, -1);
+  expect(await store.inspectNode(parent)).toEqual({
+    kind: 'branch',
+    branchKind: { type: 'array', length: 3 },
+  });
+  expect(await store.insertChildWithGeneratedKey(parent, 'appended')).toBe(3);
+  expect(await store.readSnapshot(parent)).toStrictEqual([
+    ,
+    ,
+    'updated',
+    'appended',
+  ]);
+});
