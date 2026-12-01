@@ -147,3 +147,17 @@ test('outgoing-only column transforms preserve the stored array length', async (
     await outgoing.end();
   }
 });
+
+test('opt-in preparation retains fixed queries on the Postgres.js session', async () => {
+  const store = await openPostgresJsNodeRows(sql, {
+    documentId: rootId(),
+    prepareStatements: true,
+    seedIfMissing: { value: true },
+  });
+  expect(await store.readSnapshot(['value'])).toBe(true);
+  expect(await store.readSnapshot(['value'])).toBe(true);
+  const prepared = await sql.unsafe(
+    "SELECT count(*)::int AS count FROM pg_prepared_statements WHERE statement LIKE 'WITH RECURSIVE path_walk%'",
+  );
+  expect(prepared[0]?.['count']).toBe(1);
+});

@@ -14,7 +14,11 @@ import type { JsonOptions, JsonStoreOptions } from '../../json/types';
 import { InvalidNodeError } from '../../tree/errors';
 import { insertSubtree } from '../postgres/nodes';
 import { postgresReader } from '../postgres/read';
-import { rowTransaction, WRITE_TRANSACTION } from '../postgres/session';
+import {
+  postgresDocumentExists,
+  rowTransaction,
+  WRITE_TRANSACTION,
+} from '../postgres/session';
 import type { PostgresPool, PostgresRowDatabase } from '../postgres/session';
 import { postgresWriter } from '../postgres/write';
 
@@ -46,9 +50,11 @@ async function openRows(
   const storedId = encodeRootId(rootId);
   const limits = resolveJsonStoreLimits(options?.limits);
   const settings = postgresSettings(options);
-  await withDocumentAdmission(pool, storedId, settings, () =>
-    ensureRoot(pool, storedId, options, limits, settings),
-  );
+  if (!(await postgresDocumentExists(pool, 'roots', storedId, settings))) {
+    await withDocumentAdmission(pool, storedId, settings, () =>
+      ensureRoot(pool, storedId, options, limits, settings),
+    );
+  }
   return asyncJsonView(
     {
       ...postgresReader(pool, storedId, undefined, limits, settings),
@@ -66,9 +72,11 @@ export async function openPostgresReader(
   const storedId = encodeRootId(rootId);
   const limits = resolveJsonStoreLimits(options?.limits);
   const settings = postgresSettings(options);
-  await withDocumentAdmission(pool, storedId, settings, () =>
-    ensureRoot(pool, storedId, options, limits, settings),
-  );
+  if (!(await postgresDocumentExists(pool, 'roots', storedId, settings))) {
+    await withDocumentAdmission(pool, storedId, settings, () =>
+      ensureRoot(pool, storedId, options, limits, settings),
+    );
+  }
   return postgresReader(pool, storedId, undefined, limits, settings);
 }
 

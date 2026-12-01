@@ -10,26 +10,29 @@ export interface PostgresOperationOptions {
   lockTimeoutMs?: number | undefined;
   /** Maximum execution time per database statement in milliseconds. Defaults to 30000. */
   statementTimeoutMs?: number | undefined;
+  /** Use connection-local prepared statements for fixed KVAS queries. */
+  prepareStatements?: boolean | undefined;
 }
 
-export const defaultPostgresSettings = Object.freeze({
+const defaultNumericSettings = {
   maxQueuedWrites: 128,
   writeQueueTimeoutMs: 5000,
   lockTimeoutMs: 5000,
   statementTimeoutMs: 30000,
-});
+};
 export type PostgresSettings = Readonly<
-  Record<keyof PostgresOperationOptions, number>
+  typeof defaultNumericSettings & { prepareStatements: boolean }
 >;
+export const defaultPostgresSettings: PostgresSettings = Object.freeze({
+  ...defaultNumericSettings,
+  prepareStatements: false,
+});
 
 export function postgresSettings(
   options?: PostgresOperationOptions,
 ): PostgresSettings {
-  const config = { ...defaultPostgresSettings } as Record<
-    keyof PostgresOperationOptions,
-    number
-  >;
-  for (const key of Object.keys(config) as (keyof PostgresOperationOptions)[]) {
+  const config = { ...defaultNumericSettings };
+  for (const key of Object.keys(config) as (keyof typeof config)[]) {
     const value = options?.[key];
     if (value === undefined) continue;
     if (
@@ -40,7 +43,10 @@ export function postgresSettings(
       throw new RangeError('Invalid PostgreSQL option ' + key);
     config[key] = value;
   }
-  return config;
+  const prepareStatements = options?.prepareStatements ?? false;
+  if (typeof prepareStatements !== 'boolean')
+    throw new TypeError('prepareStatements must be a boolean');
+  return { ...config, prepareStatements };
 }
 
 const queues = new WeakMap<PostgresRowDatabase, Map<string, Set<() => void>>>();

@@ -1,4 +1,9 @@
-import { openPostgresJson, PostgresCommitError } from '../../src';
+import { Pool } from 'pg';
+import {
+  openOrCreatePostgresJsonStore,
+  openPostgresJson,
+  PostgresCommitError,
+} from '../../src';
 import type { PostgresClient, PostgresPool } from '../../src';
 import { postgresFixture } from './fixture';
 
@@ -228,5 +233,53 @@ test('competing open calls converge on one complete initial document', async () 
     expect(rows[0]).toEqual({ roots: 1 });
   } finally {
     release.fire();
+  }
+});
+
+test('an existing document can reopen while its write queue is full', async () => {
+  const documentId = rootId();
+  const settings = { documentId, maxQueuedWrites: 0 };
+  const store = await openOrCreatePostgresJsonStore(pool, settings);
+  const blocker = await pool.connect();
+  let pending: Promise<void> | undefined;
+  try {
+    await blocker.query('BEGIN');
+    await blocker.query(
+      'SELECT 1 FROM kvas.roots WHERE root_id = $1 FOR UPDATE',
+      [JSON.stringify(documentId)],
+    );
+    pending = store.set(['value'], true);
+    void pending.catch(() => undefined);
+    const reopened = await within(
+      openOrCreatePostgresJsonStore(pool, settings),
+    );
+    expect(await reopened.readSnapshot()).toEqual({});
+  } finally {
+    await blocker.query('ROLLBACK');
+    blocker.release();
+    await pending;
+  }
+  expect(await store.readSnapshot()).toEqual({ value: true });
+});
+
+test('opt-in preparation reuses a fixed query on the same pg connection', async () => {
+  const dedicated = new Pool({
+    connectionString: pool.options.connectionString,
+    max: 1,
+  });
+  try {
+    const store = await openOrCreatePostgresJsonStore(dedicated, {
+      documentId: rootId(),
+      prepareStatements: true,
+      seedIfMissing: { value: true },
+    });
+    expect(await store.readSnapshot(['value'])).toBe(true);
+    expect(await store.readSnapshot(['value'])).toBe(true);
+    const prepared = await dedicated.query(
+      "SELECT count(*)::int AS count FROM pg_prepared_statements WHERE statement LIKE 'WITH RECURSIVE path_walk%'",
+    );
+    expect(prepared.rows).toEqual([{ count: 1 }]);
+  } finally {
+    await dedicated.end();
   }
 });

@@ -21,6 +21,7 @@ import {
 import { fromJsonbColumns, toJsonbColumns } from './codec';
 import type { JsonbColumns } from './codec';
 import {
+  postgresDocumentExists,
   READ_SNAPSHOT,
   transaction,
   WRITE_TRANSACTION,
@@ -106,27 +107,29 @@ export async function openPostgresJsonbDocument(
       );
   }
 
-  await write(async (client) => {
-    const result = await client.query(
-      'INSERT INTO kvas.jsonb_documents (root_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING root_id',
-      [id],
-    );
-    if (result.rows.length) {
-      await save(
-        client,
-        toJsonbColumns(seedSnapshotRoot(config.initial, limits), limits),
+  if (!(await postgresDocumentExists(pool, 'jsonb_documents', id, settings))) {
+    await write(async (client) => {
+      const result = await client.query(
+        'INSERT INTO kvas.jsonb_documents (root_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING root_id',
+        [id],
       );
-      return;
-    }
-    const existing = await client.query(
-      'SELECT 1 FROM kvas.jsonb_documents WHERE root_id = $1',
-      [id],
-    );
-    if (!existing.rows.length)
-      throw new DocumentMissingError(
-        'KVAS PostgreSQL JSONB document was not created',
+      if (result.rows.length) {
+        await save(
+          client,
+          toJsonbColumns(seedSnapshotRoot(config.initial, limits), limits),
+        );
+        return;
+      }
+      const existing = await client.query(
+        'SELECT 1 FROM kvas.jsonb_documents WHERE root_id = $1',
+        [id],
       );
-  });
+      if (!existing.rows.length)
+        throw new DocumentMissingError(
+          'KVAS PostgreSQL JSONB document was not created',
+        );
+    });
+  }
   return asyncSnapshotView<JsonbColumns>(
     () =>
       transaction(

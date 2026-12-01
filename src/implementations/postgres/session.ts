@@ -34,6 +34,7 @@ export interface PostgresJsSql {
       unsafe(
         text: string,
         values?: unknown[],
+        options?: { prepare?: boolean },
       ): PromiseLike<Record<string, unknown>[] & { count: number | null }>;
     }) => Promise<void>,
   ): Promise<unknown>;
@@ -51,6 +52,32 @@ export class PostgresCommitError extends CommitOutcomeUnknownError {
   }
 }
 
+const preparedNames = new Map<string, string>();
+let preparedPrefix: string | undefined;
+
+function preparePgQueries(client: PostgresClient): PostgresClient {
+  const namedClient = client as unknown as {
+    query(config: {
+      name: string;
+      text: string;
+      values: unknown[];
+    }): ReturnType<PostgresClient['query']>;
+  };
+  return {
+    release: client.release.bind(client),
+    query(text, values) {
+      if (!values?.length) return client.query(text, values);
+      let name = preparedNames.get(text);
+      if (!name) {
+        preparedPrefix ??= 'kvas_' + Math.random().toString(36).slice(2);
+        name = preparedPrefix + '_' + preparedNames.size;
+        preparedNames.set(text, name);
+      }
+      return namedClient.query({ name, text, values });
+    },
+  };
+}
+
 export async function transaction<T>(
   pool: PostgresPool,
   begin: string,
@@ -62,8 +89,11 @@ export async function transaction<T>(
   let discard = false;
   try {
     await client.query(begin);
-    await configureTransaction(client, settings);
-    const value = await run(client);
+    const queries = settings?.prepareStatements
+      ? preparePgQueries(client)
+      : client;
+    await configureTransaction(queries, settings);
+    const value = await run(queries);
     try {
       await client.query('COMMIT');
     } catch (error) {
@@ -139,7 +169,13 @@ export async function rowTransaction<T>(
     await database.begin(begin.slice('BEGIN '.length), async (sql) => {
       const client: PostgresQueries = {
         async query(text, values) {
-          const rows = await sql.unsafe(text, values);
+          const rows = await sql.unsafe(
+            text,
+            values,
+            settings?.prepareStatements && values?.length
+              ? { prepare: true }
+              : undefined,
+          );
           return { rows, rowCount: rows.count };
         },
       };
@@ -156,3 +192,20 @@ export async function rowTransaction<T>(
 
 export const READ_SNAPSHOT = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
 export const WRITE_TRANSACTION = 'BEGIN ISOLATION LEVEL READ COMMITTED';
+
+export async function postgresDocumentExists(
+  database: PostgresRowDatabase,
+  table: 'roots' | 'jsonb_documents',
+  rootId: string,
+  settings: PostgresSettings,
+): Promise<boolean> {
+  const result = await rowTransaction(
+    database,
+    READ_SNAPSHOT,
+    (client) =>
+      client.query(`SELECT 1 FROM kvas.${table} WHERE root_id = $1`, [rootId]),
+    false,
+    settings,
+  );
+  return result.rows.length !== 0;
+}

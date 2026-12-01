@@ -262,7 +262,7 @@ Run `installPostgresSchema(pool)` before opening a root, using a role that can c
 
 KVAS queues same-document writes through the same pool before checking out a connection. `maxQueuedWrites` defaults to 128 and `writeQueueTimeoutMs` defaults to 5000. Writes lock the document in the database across processes. Set `lockTimeoutMs` and `statementTimeoutMs` to control individual statements, with defaults of 5000 and 30000. Configure the caller's pool acquisition timeout separately.
 
-PostgreSQL and DynamoDB can reject a full write queue before validating the value being written.
+PostgreSQL and DynamoDB can reject a full write queue before validating the value being written. PostgreSQL also supports `prepareStatements: true` on a connection pool that preserves or supports named prepared statements.
 
 PostgreSQL key iteration collects a bounded list in one database snapshot and releases the connection before yielding keys. You can read a child through the same pool while consuming the iterator.
 
