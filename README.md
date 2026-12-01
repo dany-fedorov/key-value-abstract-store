@@ -121,6 +121,14 @@ Choose the adapter when opening the store. Pass the returned JSON or tree view t
 
 For direct adapter imports, use `key-value-abstract-store/implementations/<adapter-id>`. If you previously imported from a path such as `key-value-abstract-store/dynamo/adapter`, switch to the package root or the matching adapter directory.
 
+A Node process that only uses memory can load the memory module directly to avoid initializing the adapter catalog and other backends. The explicit `index.js` path works in both CommonJS and native ES modules.
+
+```ts
+import { createMemoryJsonStore } from 'key-value-abstract-store/implementations/memory_js_map-per-branch/index.js';
+
+const store = createMemoryJsonStore();
+```
+
 | Adapter ID | What you will find in storage |
 | --- | --- |
 | `memory_js_map-per-branch` | A JavaScript Map for each branch's children |

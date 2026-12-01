@@ -86,6 +86,30 @@ try {
     run(process.execPath, ['quickstart.mjs'], consumer).trim(),
     "{ theme: 'dark' }",
   );
+  const memoryEntry =
+    'key-value-abstract-store/implementations/memory_js_map-per-branch/index.js';
+  const memoryOnly = fromConsumer(memoryEntry);
+  const installedImplementations =
+    path.join(path.dirname(installedManifest), 'implementations') + path.sep;
+  const loaded = Object.keys(fromConsumer.cache)
+    .filter((file) => file.startsWith(installedImplementations))
+    .map((file) => file.slice(installedImplementations.length));
+  assert.ok(
+    loaded.every((file) =>
+      file.startsWith('memory_js_map-per-branch' + path.sep),
+    ),
+  );
+  assert.deepEqual(memoryOnly.createMemoryJsonStore().readSnapshot(), {});
+  run(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { createMemoryJsonStore } from ${JSON.stringify(memoryEntry)};
+     if (!createMemoryJsonStore().readSnapshot()) process.exit(1);`,
+    ],
+    consumer,
+  );
   const pkg = fromConsumer('key-value-abstract-store');
   assert.equal(
     fromConsumer('key-value-abstract-store/index.js').memoryJson,
