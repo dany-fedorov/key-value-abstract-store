@@ -1,5 +1,6 @@
 import { StoreFormatError } from '../../tree/errors';
 import { KvasError } from '../../core/kvas-errors';
+import { utf8Length } from '../../json/limits';
 import { isArrayIndex } from '../../json/policy';
 import type {
   JsonBranch,
@@ -117,70 +118,135 @@ export async function insertBranchChain(
   return deepest as unknown as NodeRow;
 }
 
+type InsertParent = {
+  id?: string | null;
+  position?: number;
+  remaining: number;
+};
+
+type PendingNode = {
+  parent: InsertParent;
+  segment: string | null;
+  node: JsonNode;
+};
+
+type InsertRow = {
+  entry: PendingNode;
+  payload: string | null;
+  children?: InsertParent;
+};
+
+const insertRowsPerBatch = 2048;
+const insertBytesPerBatch = 1024 * 1024;
+
+async function insertNodeBatch(
+  client: PostgresQueries,
+  rootId: string,
+  batch: readonly InsertRow[],
+): Promise<void> {
+  const { rows } = await client.query(
+    `WITH reserved AS (
+      SELECT nextval(pg_get_serial_sequence('kvas.nodes', 'id')) AS id, input.*
+      FROM unnest($2::bigint[], $3::bigint[], $4::text[], $5::text[],
+        $6::text[], $7::bigint[], $8::text[]) WITH ORDINALITY
+        AS input(parent_id, parent_position, segment, tag, payload, array_length, return_id, position)
+    ), inserted AS (
+      INSERT INTO kvas.nodes (id, root_id, parent_id, segment, tag, payload, array_length)
+      OVERRIDING SYSTEM VALUE
+      SELECT child.id, $1, coalesce(parent.id, child.parent_id),
+        child.segment, child.tag, child.payload, child.array_length
+      FROM reserved child LEFT JOIN reserved parent ON parent.position = child.parent_position
+      ORDER BY child.position
+      RETURNING id
+    ), count_inserted AS (
+      SELECT count(*)::text AS total FROM inserted
+    )
+    SELECT count_inserted.total, needed.position, needed.id::text
+    FROM count_inserted LEFT JOIN (
+      SELECT reserved.position, inserted.id FROM reserved
+      JOIN inserted USING (id) WHERE reserved.return_id = '1'
+    ) needed ON true`,
+    [
+      rootId,
+      batch.map(({ entry }) => entry.parent.id ?? null),
+      batch.map(({ entry }) => entry.parent.position ?? null),
+      batch.map(({ entry }) => entry.segment),
+      batch.map(({ entry }) =>
+        entry.node.kind === 'leaf' ? 'leaf' : entry.node.branchKind.type,
+      ),
+      batch.map(({ payload }) => payload),
+      batch.map(({ entry: { node } }) =>
+        node.kind === 'branch' && node.branchKind.type === 'array'
+          ? node.branchKind.length
+          : null,
+      ),
+      batch.map(({ children }) => ((children?.remaining ?? 0) > 0 ? '1' : '0')),
+    ],
+  );
+  if (Number(rows[0]?.['total']) !== batch.length)
+    throw new KvasError('KVAS node insert did not insert every row');
+  for (const row of rows) {
+    if (row['position'] === null) continue;
+    const parent = batch[Number(row['position']) - 1]?.children;
+    if (parent && typeof row['id'] === 'string') parent.id = row['id'];
+  }
+  for (const { children } of batch) {
+    if (!children?.remaining) continue;
+    if (children.id === undefined)
+      throw new KvasError('KVAS node insert did not return its ID');
+    delete children.position;
+  }
+}
+
 export async function insertSubtree(
   client: PostgresQueries,
   rootId: string,
   parent: string | null,
   key: JsonKey | null,
   node: JsonNode,
-): Promise<string> {
-  type Pending = {
-    parent: string | null;
-    segment: string | null;
-    node: JsonNode;
-  };
-  let level: Pending[] = [
-    { parent, segment: key === null ? null : JSON.stringify(key), node },
+): Promise<void> {
+  const stack: PendingNode[] = [
+    {
+      parent: { id: parent, remaining: 1 },
+      segment: key === null ? null : JSON.stringify(key),
+      node,
+    },
   ];
-  let rootNodeId: string | undefined;
-  while (level.length) {
-    const next: Pending[] = [];
-    for (let offset = 0; offset < level.length; offset += 256) {
-      const batch = level.slice(offset, offset + 256);
-      const { rows } = await client.query(
-        `INSERT INTO kvas.nodes (root_id,parent_id,segment,tag,payload,array_length)
-         SELECT $1, * FROM unnest($2::bigint[], $3::text[], $4::text[], $5::text[], $6::bigint[])
-         RETURNING id::text, parent_id::text, segment`,
-        [
-          rootId,
-          batch.map((x) => x.parent),
-          batch.map((x) => x.segment),
-          batch.map(({ node: n }) =>
-            n.kind === 'leaf' ? 'leaf' : n.branchKind.type,
-          ),
-          batch.map(({ node: n }) =>
-            n.kind === 'leaf' ? JSON.stringify(n.value) : null,
-          ),
-          batch.map(({ node: n }) =>
-            n.kind === 'branch' && n.branchKind.type === 'array'
-              ? n.branchKind.length
-              : null,
-          ),
-        ],
-      );
-      // RETURNING does not promise the same ordering as the input.
-      const ids = new Map(
-        rows.map((r) => [
-          JSON.stringify([r['parent_id'], r['segment']]),
-          r['id'],
-        ]),
-      );
-      for (const entry of batch) {
-        const id = ids.get(JSON.stringify([entry.parent, entry.segment]));
-        if (typeof id !== 'string')
-          throw new KvasError('KVAS node insert did not return its ID');
-        rootNodeId ??= id;
-        if (entry.node.kind === 'branch') {
-          for (const [childKey, child] of entry.node.entries)
-            next.push({
-              parent: id,
-              segment: JSON.stringify(childKey),
-              node: child,
-            });
+
+  while (stack.length) {
+    const batch: InsertRow[] = [];
+    let bytes = 0;
+    while (stack.length && batch.length < insertRowsPerBatch) {
+      const entry = stack[stack.length - 1]!;
+      const current = entry.node;
+      const payload =
+        current.kind === 'leaf' ? JSON.stringify(current.value) : null;
+      // Allow for array parameter escaping and fixed metadata. A single row
+      // larger than the target has to be sent alone.
+      const size =
+        128 + 2 * (utf8Length(entry.segment ?? '') + utf8Length(payload ?? ''));
+      if (batch.length && bytes + size > insertBytesPerBatch) break;
+      bytes += size;
+      stack.pop();
+      entry.parent.remaining--;
+      const row: InsertRow = { entry, payload };
+      batch.push(row);
+      if (current.kind === 'branch' && current.entries.length) {
+        const children = {
+          position: batch.length,
+          remaining: current.entries.length,
+        };
+        row.children = children;
+        for (let index = current.entries.length - 1; index >= 0; index--) {
+          const [childKey, child] = current.entries[index]!;
+          stack.push({
+            parent: children,
+            segment: JSON.stringify(childKey),
+            node: child,
+          });
         }
       }
     }
-    level = next;
+    await insertNodeBatch(client, rootId, batch);
   }
-  return rootNodeId!;
 }

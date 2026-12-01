@@ -264,6 +264,8 @@ KVAS queues same-document writes through the same pool before checking out a con
 
 PostgreSQL key iteration collects a bounded list in one database snapshot and releases the connection before yielding keys. You can read a child through the same pool while consuming the iterator.
 
+The row-per-node writer reserves node IDs in batches. Grant the runtime role `USAGE` on the `kvas.nodes_id_seq` identity sequence if it uses a separate role from the schema owner.
+
 If a connection fails during commit, the store can throw `PostgresCommitError`. Re-read the stored state before retrying a write.
 
 #### DynamoDB

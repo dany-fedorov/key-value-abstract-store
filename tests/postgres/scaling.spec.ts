@@ -245,3 +245,27 @@ test('enumerating a wide branch uses a bounded number of SQL round trips', async
     await iterator.return?.();
   }
 });
+
+test('subtree inserts batch across depths and do not echo leaf data', async () => {
+  const t = trace();
+  const store = await openOrCreatePostgresJsonStore(t.observed, {
+    documentId: rootId(),
+  });
+  let nested: import('../../src').JsonInput = 'deepest';
+  for (let depth = 0; depth < 120; depth++) nested = { child: nested };
+  t.reset();
+  await store.set(['deep'], nested);
+  expect(t.statements.length).toBeLessThan(14);
+  expect(
+    await store.readSnapshot(['deep', ...new Array<string>(120).fill('child')]),
+  ).toBe('deepest');
+
+  const wide = Object.fromEntries(
+    Array.from({ length: 5000 }, (_, index) => ['k' + index, index]),
+  );
+  t.reset();
+  await store.set(['wide'], wide);
+  expect(t.statements.length).toBeLessThan(14);
+  expect(t.largestResult()).toBeLessThan(10);
+  expect(await store.readSnapshot(['wide', 'k4999'])).toBe(4999);
+});
