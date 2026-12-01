@@ -51,7 +51,7 @@ async function openRows(
   );
   return asyncJsonView(
     {
-      ...postgresReader(pool, storedId, 128, limits, settings),
+      ...postgresReader(pool, storedId, undefined, limits, settings),
       ...postgresWriter(pool, storedId, onScalar, limits, settings),
     },
     limits,
@@ -69,7 +69,7 @@ export async function openPostgresReader(
   await withDocumentAdmission(pool, storedId, settings, () =>
     ensureRoot(pool, storedId, options, limits, settings),
   );
-  return postgresReader(pool, storedId, 128, limits, settings);
+  return postgresReader(pool, storedId, undefined, limits, settings);
 }
 
 async function ensureRoot(

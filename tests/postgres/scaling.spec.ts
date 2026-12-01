@@ -224,3 +224,24 @@ test('deep writes resolve and create a mixed path in a bounded number of queries
     'appended',
   ]);
 });
+
+test('enumerating a wide branch uses a bounded number of SQL round trips', async () => {
+  const t = trace();
+  const store = await openOrCreatePostgresJsonStore(t.observed, {
+    documentId: rootId(),
+    seedIfMissing: {
+      wide: Object.fromEntries(
+        Array.from({ length: 20_000 }, (_, index) => ['key-' + index, true]),
+      ),
+    },
+  });
+  t.reset();
+  const iterator = store.childKeys(['wide'])[Symbol.asyncIterator]();
+  try {
+    expect((await iterator.next()).done).toBe(false);
+    expect(t.active()).toBe(0);
+    expect(t.statements.length).toBeLessThanOrEqual(9);
+  } finally {
+    await iterator.return?.();
+  }
+});

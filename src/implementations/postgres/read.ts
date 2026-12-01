@@ -175,7 +175,7 @@ async function subtree(
 export function postgresReader(
   pool: PostgresRowDatabase,
   rootId: string,
-  pageSize = 128,
+  pageSize = 4096,
   limits = resolveJsonStoreLimits(),
   settings: PostgresSettings = defaultPostgresSettings,
 ): Reader {
