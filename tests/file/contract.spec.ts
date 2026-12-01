@@ -201,3 +201,27 @@ testDirectorySync(
     }
   },
 );
+
+test('same-process writers acquire the filesystem lock once per write', async () => {
+  const path = join(directory, 'queued.json');
+  const left = await openFileJson(path);
+  const right = await openFileJson(path);
+  const lockPath = (await realpath(path)) + '.kvas-lock';
+  const attempts = jest.spyOn(fs, 'mkdir');
+  try {
+    const keys = await Promise.all(
+      Array.from({ length: 24 }, (_, index) =>
+        (index % 2 ? left : right).insertChildWithGeneratedKey(
+          ['items'],
+          index,
+        ),
+      ),
+    );
+    expect(keys).toEqual(Array.from({ length: 24 }, (_, index) => index));
+    expect(
+      attempts.mock.calls.filter(([target]) => target === lockPath),
+    ).toHaveLength(24);
+  } finally {
+    attempts.mockRestore();
+  }
+});

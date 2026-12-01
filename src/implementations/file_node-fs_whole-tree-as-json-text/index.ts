@@ -69,12 +69,63 @@ async function readSnapshot(
   }
 }
 
+const localWriters = new Map<string, Set<() => void>>();
+
 async function withLock<T>(
   path: string,
   timeout: number,
   operation: (markWritten: () => void) => Promise<T>,
 ): Promise<T> {
   const expires = performance.now() + timeout;
+  const active = localWriters.get(path);
+  const queue = active ?? new Set<() => void>();
+  if (active) {
+    if (timeout === 0) throw new FileLockTimeoutError(path);
+    await new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof globalThis.setTimeout>;
+      const start = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const scheduleExpiration = () => {
+        const remaining = expires - performance.now();
+        if (remaining <= 0) {
+          queue.delete(start);
+          reject(new FileLockTimeoutError(path));
+        } else {
+          timer = globalThis.setTimeout(
+            scheduleExpiration,
+            Math.min(remaining, 0x7fff_ffff),
+          );
+        }
+      };
+      queue.add(start);
+      scheduleExpiration();
+    });
+  } else {
+    localWriters.set(path, queue);
+  }
+
+  try {
+    if (active && performance.now() >= expires)
+      throw new FileLockTimeoutError(path);
+    return await withFilesystemLock(path, expires, operation);
+  } finally {
+    const next = queue.values().next();
+    if (next.done) localWriters.delete(path);
+    else {
+      queue.delete(next.value);
+      next.value();
+    }
+  }
+}
+
+async function withFilesystemLock<T>(
+  path: string,
+  expires: number,
+  operation: (markWritten: () => void) => Promise<T>,
+): Promise<T> {
+  let retryDelay = 8;
   while (true) {
     try {
       await mkdir(path, { mode: 0o700 });
@@ -83,7 +134,10 @@ async function withLock<T>(
       if (!hasCode(error, 'EEXIST')) throw error;
       const remaining = expires - performance.now();
       if (remaining <= 0) throw new FileLockTimeoutError(path);
-      await setTimeout(Math.min(remaining, 10));
+      await setTimeout(
+        Math.min(remaining, retryDelay * (0.5 + Math.random() * 0.5)),
+      );
+      retryDelay = Math.min(50, retryDelay * 2);
     }
   }
   let finished = false;
