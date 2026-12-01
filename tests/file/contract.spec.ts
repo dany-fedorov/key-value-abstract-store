@@ -225,3 +225,26 @@ test('same-process writers acquire the filesystem lock once per write', async ()
     attempts.mockRestore();
   }
 });
+
+test('regular megabyte snapshots are read with a descriptor-sized buffer', async () => {
+  const path = join(directory, 'large.json');
+  const payload = '🦊'.repeat(256_000);
+  const store = await openOrCreateFileJsonStore(path, {
+    seedIfMissing: { payload },
+  });
+  const canonical = await realpath(path);
+  const reads: jest.SpyInstance[] = [];
+  const open = fs.open;
+  const opened = jest.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === canonical) reads.push(jest.spyOn(handle, 'read'));
+    return handle;
+  });
+  try {
+    expect(await store.readSnapshot(['payload'])).toBe(payload);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.mock.calls.length).toBeLessThanOrEqual(3);
+  } finally {
+    opened.mockRestore();
+  }
+});

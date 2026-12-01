@@ -55,10 +55,27 @@ async function readSnapshot(
   if (stats.size > maxBytes)
     throw new JsonStoreLimitError('maxBytes', maxBytes);
 
-  const chunk = Buffer.allocUnsafe(Math.min(maxBytes + 1, 64 * 1024));
-  const decoder = new StringDecoder('utf8');
+  const initial = Buffer.allocUnsafe(
+    Math.min(stats.size + 1, 16 * 1024 * 1024),
+  );
   let bytes = 0;
-  let snapshot = '';
+  while (bytes < initial.length) {
+    const { bytesRead } = await handle.read(
+      initial,
+      bytes,
+      initial.length - bytes,
+      null,
+    );
+    if (!bytesRead) return initial.toString('utf8', 0, bytes);
+    bytes += bytesRead;
+    if (bytes > maxBytes) throw new JsonStoreLimitError('maxBytes', maxBytes);
+  }
+
+  // Continue in bounded chunks for unusually large snapshots or a file that
+  // grew after stat. The decoder keeps multibyte sequences intact at the seam.
+  const chunk = Buffer.allocUnsafe(Math.min(maxBytes - bytes + 1, 64 * 1024));
+  const decoder = new StringDecoder('utf8');
+  let snapshot = decoder.write(initial);
   for (;;) {
     const length = Math.min(chunk.length, maxBytes - bytes + 1);
     const { bytesRead } = await handle.read(chunk, 0, length, null);
