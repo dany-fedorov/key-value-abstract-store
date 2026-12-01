@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   asAsyncJsonStore,
+  createJsonSnapshot,
   storageAdapters,
   CommitOutcomeUnknownError,
   openOrCreateSqliteJsonStore,
@@ -192,3 +193,50 @@ test.each(['v1', 'compact-v2'] as const)(
     );
   },
 );
+
+test('SQLite migrates old rows and versioned writes bind no previous snapshot text', () => {
+  const db = connect();
+  const root = '"legacy"';
+  db.exec(
+    'CREATE TABLE kvas_json_roots (root_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)',
+  );
+  db.prepare('INSERT INTO kvas_json_roots VALUES (?, ?)').run(
+    root,
+    createJsonSnapshot({
+      seedIfMissing: { retained: true },
+    }),
+  );
+  const writes: string[][] = [];
+  const connection: SqliteDatabase = {
+    exec: (sql) => db.exec(sql),
+    prepare(sql) {
+      const statement = db.prepare(sql);
+      return {
+        get: (...params) => statement.get(...params),
+        run(...params) {
+          if (sql.startsWith('UPDATE kvas_json_roots')) writes.push(params);
+          return statement.run(...params);
+        },
+      };
+    },
+  };
+  const store = openOrCreateSqliteJsonStore(connection, {
+    documentId: 'legacy',
+  });
+  store.set(['first'], 1);
+  writes.length = 0;
+  store.set(['second'], 2);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]?.filter((param) => param.startsWith('[1,'))).toHaveLength(1);
+  expect(store.readSnapshot()).toEqual({ retained: true, first: 1, second: 2 });
+  const revision = db.prepare(
+    'SELECT revision FROM kvas_json_roots WHERE root_id = ?',
+  );
+  const before = revision.get(root);
+  db.prepare('UPDATE kvas_json_roots SET snapshot = ? WHERE root_id = ?').run(
+    createJsonSnapshot({ seedIfMissing: { legacyWrite: true } }),
+    root,
+  );
+  expect(revision.get(root)).not.toEqual(before);
+  expect(store.readSnapshot()).toEqual({ legacyWrite: true });
+});

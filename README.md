@@ -250,6 +250,8 @@ try {
 
 Pass a synchronous connection with `exec` and `prepare`, such as Node's `DatabaseSync`. KVAS creates `kvas_json_roots` and prepares edits before acquiring the database writer lock. If another writer changes the document in between, KVAS applies the edit again against the latest snapshot inside the transaction. SQLite allows one writer per database. Configure the connection's busy timeout for your workload, call the store outside existing transactions on that connection, and close the connection when finished.
 
+The first open of an older SQLite database adds a revision column and a trigger that also tracks writes from older KVAS clients. This one-time schema update requires SQLite's writer lock.
+
 #### PostgreSQL
 
 Install the client with `npm install pg`.
