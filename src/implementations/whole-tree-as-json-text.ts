@@ -14,6 +14,10 @@ import {
 } from '../json/limits';
 import type { JsonStoreLimits, ResolvedJsonStoreLimits } from '../json/limits';
 import { memoryJsonDriver } from './memory_js_map-per-branch';
+import {
+  decodeDocumentTree,
+  encodeDocumentTree,
+} from './portable-document-tree';
 import { asyncJsonView, syncJsonView } from '../json/store';
 import type {
   AsyncJsonStoreView,
@@ -28,9 +32,29 @@ import type {
   JsonStoreOptions,
 } from '../json/types';
 
-export function seedSnapshot(options?: JsonOptions): string {
+export interface SnapshotFormatOptions {
+  /** Write compact v2 snapshots. By default, new documents use v1 and edits retain the stored format. */
+  snapshotFormat?: 'v1' | 'compact-v2' | undefined;
+}
+
+function formatVersion(
+  format: SnapshotFormatOptions['snapshotFormat'],
+): 1 | 2 | undefined {
+  if (format === undefined) return;
+  if (format === 'v1') return 1;
+  if (format === 'compact-v2') return 2;
+  throw new RangeError('snapshotFormat must be v1 or compact-v2');
+}
+
+export function seedSnapshot(
+  options?: JsonOptions & SnapshotFormatOptions,
+): string {
   const limits = resolveJsonStoreLimits(options?.limits);
-  return serializeSnapshot(seedSnapshotRoot(options?.initial, limits), limits);
+  return serializeSnapshot(
+    seedSnapshotRoot(options?.initial, limits),
+    limits,
+    formatVersion(options?.snapshotFormat),
+  );
 }
 
 export function seedSnapshotRoot(
@@ -56,16 +80,22 @@ export function loadSnapshot(
   } catch (error) {
     throw new StoreFormatError('Invalid JSON store snapshot', error);
   }
+  if (!Array.isArray(envelope))
+    throw new StoreFormatError('Invalid or unsupported JSON store snapshot');
+  let root: JsonNode;
   if (
-    !Array.isArray(envelope) ||
-    envelope.length !== 2 ||
-    envelope[0] !== 1 ||
-    envelope[1]?.kind !== 'branch'
+    envelope[0] === 1 &&
+    envelope.length === 2 &&
+    envelope[1]?.kind === 'branch'
   ) {
+    root = envelope[1] as JsonNode;
+  } else if (envelope[0] === 2 && envelope.length === 3) {
+    root = decodeDocumentTree(envelope[1], envelope[2], limits);
+  } else {
     throw new StoreFormatError('Invalid or unsupported JSON store snapshot');
   }
   try {
-    return memoryJsonDriver({ onScalar, limits }, envelope[1] as JsonNode);
+    return memoryJsonDriver({ onScalar, limits }, root);
   } catch (error) {
     if (!(error instanceof InvalidNodeError)) throw error;
     throw new StoreFormatError('Invalid JSON store snapshot contents', error);
@@ -86,10 +116,18 @@ function checkSnapshotSize(
 }
 
 export function serializeSnapshot(
-  root: JsonNode | undefined,
+  root: JsonNode,
   limits: ResolvedJsonStoreLimits,
+  version: 1 | 2 = 1,
 ): string {
-  const snapshot = JSON.stringify([1, root]);
+  let envelope: unknown[];
+  if (version === 2) {
+    const { document, metadata } = encodeDocumentTree(root);
+    envelope = [2, document, metadata];
+  } else {
+    envelope = [1, root];
+  }
+  const snapshot = JSON.stringify(envelope);
   checkSnapshotSize(snapshot, limits);
   return snapshot;
 }
@@ -126,17 +164,24 @@ export function checkPortableSnapshotSize(
 
 interface SnapshotCodec<Snapshot> {
   load(snapshot: Snapshot): SyncJsonDriver;
-  save(root: JsonNode): Snapshot;
+  save(root: JsonNode, current: Snapshot): Snapshot;
   matches(left: Snapshot, right: Snapshot): boolean;
 }
 
 function textCodec(
   onScalar: JsonOptions['onScalar'],
   limits: ResolvedJsonStoreLimits,
+  format?: SnapshotFormatOptions['snapshotFormat'],
 ): SnapshotCodec<string> {
+  const version = formatVersion(format);
   return {
     load: (snapshot) => loadSnapshot(snapshot, onScalar, limits),
-    save: (root) => serializeSnapshot(root, limits),
+    save: (root, current) =>
+      serializeSnapshot(
+        root,
+        limits,
+        version ?? (/^\s*\[\s*2\s*,/.test(current) ? 2 : 1),
+      ),
     matches: (left, right) => left === right,
   };
 }
@@ -179,9 +224,10 @@ export function syncSnapshotJson(
   update: <T>(edit: SnapshotEdit<T>) => T,
   onScalar?: JsonOptions['onScalar'],
   options?: JsonStoreLimits,
+  format?: SnapshotFormatOptions['snapshotFormat'],
 ): SyncJsonStoreView {
   const limits = resolveJsonStoreLimits(options);
-  const codec = textCodec(onScalar, limits);
+  const codec = textCodec(onScalar, limits, format);
   const cache = snapshotCache(codec);
   const view = () => cache.read(read());
   const edits = snapshotEdits(codec, limits);
@@ -210,12 +256,13 @@ export function asyncSnapshotJson(
   onScalar?: JsonOptions['onScalar'],
   options?: JsonStoreLimits,
   checkInput?: (node: JsonNode) => void,
+  format?: SnapshotFormatOptions['snapshotFormat'],
 ): AsyncJsonStoreView {
   const limits = resolveJsonStoreLimits(options);
   return asyncSnapshotView(
     read,
     update,
-    textCodec(onScalar, limits),
+    textCodec(onScalar, limits, format),
     limits,
     checkInput,
   );
@@ -270,11 +317,12 @@ function snapshotEdits<Snapshot>(
   function changed<T>(
     driver: SyncJsonDriver,
     result: T,
+    current: Snapshot,
   ): SnapshotChange<T, Snapshot> & { driver: SyncJsonDriver } {
     return {
       result,
       driver,
-      snapshot: codec.save(driver.readSubtree([])!),
+      snapshot: codec.save(driver.readSubtree([])!, current),
     };
   }
   return {
@@ -286,14 +334,16 @@ function snapshotEdits<Snapshot>(
       return (current) => {
         const driver = codec.load(current);
         driver.set(path, input);
-        return changed(driver, undefined);
+        return changed(driver, undefined, current);
       };
     },
     delete(path: Path<JsonKey>): DriverEdit<boolean, Snapshot> {
       checkJsonPath(path, limits);
       return (current) => {
         const driver = codec.load(current);
-        return driver.delete(path) ? changed(driver, true) : { result: false };
+        return driver.delete(path)
+          ? changed(driver, true, current)
+          : { result: false };
       };
     },
     push(path: Path<JsonKey>, node: JsonNode): DriverEdit<JsonKey, Snapshot> {
@@ -302,7 +352,7 @@ function snapshotEdits<Snapshot>(
       checkInput?.(input);
       return (current) => {
         const driver = codec.load(current);
-        return changed(driver, driver.push(path, input));
+        return changed(driver, driver.push(path, input), current);
       };
     },
   };
@@ -326,14 +376,20 @@ export interface AsyncJsonSnapshotStorage {
 }
 
 /** Initial contents for an absent document. Persist these only on creation. */
-export function createJsonSnapshot(options?: JsonStoreOptions): string {
-  return seedSnapshot(toJsonOptions(options));
+export function createJsonSnapshot(
+  options?: JsonStoreOptions & SnapshotFormatOptions,
+): string {
+  const settings = toJsonOptions(options);
+  return seedSnapshot(
+    Object.assign(settings, { snapshotFormat: options?.snapshotFormat }),
+  );
 }
 
 type SnapshotViewOptions = Pick<
   JsonStoreOptions,
   'whenScalarBlocksWrite' | 'limits'
->;
+> &
+  SnapshotFormatOptions;
 
 /** Wraps an initialized snapshot store with the shared JSON and tree operations. */
 export function createSyncJsonStoreFromSnapshotStorage(
@@ -346,6 +402,7 @@ export function createSyncJsonStoreFromSnapshotStorage(
     (edit) => storage.update(edit),
     settings.onScalar,
     settings.limits,
+    options?.snapshotFormat,
   );
 }
 
@@ -359,5 +416,7 @@ export function createAsyncJsonStoreFromSnapshotStorage(
     (edit) => storage.update(edit),
     settings.onScalar,
     settings.limits,
+    undefined,
+    options?.snapshotFormat,
   );
 }

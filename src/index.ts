@@ -151,6 +151,7 @@ export {
 export type {
   SnapshotEdit,
   SnapshotChange,
+  SnapshotFormatOptions,
   SyncJsonSnapshotStorage,
   AsyncJsonSnapshotStorage,
 } from './implementations/whole-tree-as-json-text';

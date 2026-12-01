@@ -208,6 +208,8 @@ store.set(['profile', 'name'], 'Ada');
 
 A snapshot is versioned JSON text containing the root node and its descendants. An array records its length and present indexes separately, so an absent index survives a round trip alongside a stored null. For asynchronous storage use `createAsyncJsonStoreFromSnapshotStorage`. For native path operations implement `SyncJsonDriver` or `AsyncJsonDriver` and use `createSyncJsonStoreFromDriver` or `createAsyncJsonStoreFromDriver`. Generic tree adapters can return a tree directly from the existing tree driver factories. [Generic trees and custom drivers](#generic-trees-and-custom-drivers)
 
+File, SQLite, DynamoDB, and custom snapshot storage can opt into `snapshotFormat: 'compact-v2'`. This stores the JSON document and sparse-array metadata instead of tagging each node. New documents use v1 by default, and an edit retains the format already stored unless you specify one. To convert a document, open it with the desired format and perform a write. Clients that only understand v1 need to upgrade before opening v2 data.
+
 #### Filesystem
 
 `openOrCreateFileJsonStore` opens one root at a regular file in an existing directory. KVAS manages the file format and serializes cooperating writers with a sibling `.kvas-lock` directory. It syncs a temporary file and atomically replaces the snapshot, so readers see the previous or next complete document. On systems that support directory synchronization, KVAS syncs the parent after rename.

@@ -12,7 +12,10 @@ import {
   loadSnapshot,
   seedSnapshot,
 } from '../whole-tree-as-json-text';
-import type { SnapshotChange } from '../whole-tree-as-json-text';
+import type {
+  SnapshotChange,
+  SnapshotFormatOptions,
+} from '../whole-tree-as-json-text';
 import type { AsyncJsonStoreView } from '../../json/store';
 import { toJsonOptions } from '../../json/types';
 import type { JsonOptions, JsonStoreOptions } from '../../json/types';
@@ -40,7 +43,7 @@ export interface DynamoJsonClient {
 }
 
 /** @deprecated Use DynamoDbJsonStoreOptions with openOrCreateDynamoDbJsonStore. */
-export interface DynamoJsonOptions extends JsonOptions {
+export interface DynamoJsonOptions extends JsonOptions, SnapshotFormatOptions {
   /** Maximum conditional-write attempts per operation, including the first. */
   maxWriteAttempts?: number | undefined;
   /** Maximum waiting writes for one client and document. */
@@ -250,11 +253,18 @@ async function openDynamoDocument(
       }),
     onScalar,
     limits,
-    (node) => checkSnapshotBytes(Buffer.byteLength(JSON.stringify(node))),
+    (node) => {
+      // A scalar payload alone cannot be larger than either stored format.
+      if (node.kind === 'leaf')
+        checkSnapshotBytes(Buffer.byteLength(JSON.stringify(node.value)));
+    },
+    options?.snapshotFormat,
   );
 }
 
-export interface DynamoDbJsonStoreOptions extends JsonStoreOptions {
+export interface DynamoDbJsonStoreOptions
+  extends JsonStoreOptions,
+    SnapshotFormatOptions {
   /** Existing table with the string partition key root_id and no sort key. */
   tableName: string;
   /** Document identifier, up to 2048 bytes after JSON encoding. */
@@ -272,6 +282,7 @@ export async function openOrCreateDynamoDbJsonStore(
 ): Promise<AsyncJsonStoreView> {
   const settings = Object.assign(toJsonOptions(options), {
     maxWriteAttempts: options.maxWriteAttempts,
+    snapshotFormat: options.snapshotFormat,
     maxQueuedWrites: options.maxQueuedWrites,
   });
   return openDynamoDocument(

@@ -101,6 +101,29 @@ test('an oversized update leaves the previously committed root intact', async ()
   ).rejects.toBeInstanceOf(RangeError);
 });
 
+test('compact snapshots fit a document whose v1 representation exceeds the DynamoDB limit', async () => {
+  const seedIfMissing = { items: new Array<number>(15_000).fill(1) };
+  const documentId = randomUUID();
+  await expect(
+    openOrCreateDynamoDbJsonStore(client, {
+      tableName: table,
+      documentId,
+      seedIfMissing,
+    }),
+  ).rejects.toBeInstanceOf(DocumentTooLargeError);
+
+  const compact = await openOrCreateDynamoDbJsonStore(client, {
+    tableName: table,
+    documentId,
+    seedIfMissing,
+    snapshotFormat: 'compact-v2',
+  });
+  expect(await compact.readSnapshot(['items', 14_999])).toBe(1);
+  const reopened = await openDynamoJson(client, table, documentId);
+  await reopened.set(['items', 14_999], 2);
+  expect(await compact.readSnapshot(['items', 14_999])).toBe(2);
+});
+
 test.each([
   'ConditionalCheckFailedException',
   'ProvisionedThroughputExceededException',

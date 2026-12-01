@@ -114,3 +114,30 @@ test('snapshot views reuse a committed tree and keep failed edits out of the cac
     parse.mockRestore();
   }
 });
+
+test('compact snapshot writes shrink dense trees and preserve v2 on reopen', () => {
+  const sparse = new Array<null>(3);
+  sparse[1] = null;
+  const initial = {
+    numbers: new Array<number>(2000).fill(1),
+    ['\u0000\ud800']: sparse,
+  };
+  const original = createJsonSnapshot({ seedIfMissing: initial });
+  let saved = createJsonSnapshot({
+    seedIfMissing: initial,
+    snapshotFormat: 'compact-v2',
+  });
+  expect(saved.length).toBeLessThan(original.length / 3);
+  const store = createSyncJsonStoreFromSnapshotStorage({
+    read: () => saved,
+    update(edit) {
+      const change = edit(saved);
+      if (change.snapshot !== undefined) saved = change.snapshot;
+      return change.result;
+    },
+  });
+  expect(store.readSnapshot()).toStrictEqual(initial);
+  store.set(['numbers', 0], 2);
+  expect(JSON.parse(saved)[0]).toBe(2);
+  expect(store.readSnapshot(['numbers', 0])).toBe(2);
+});

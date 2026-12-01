@@ -22,14 +22,17 @@ import {
   loadSnapshot,
   seedSnapshot,
 } from '../whole-tree-as-json-text';
-import type { SnapshotChange } from '../whole-tree-as-json-text';
+import type {
+  SnapshotChange,
+  SnapshotFormatOptions,
+} from '../whole-tree-as-json-text';
 import type { AsyncJsonStoreView } from '../../json/store';
 import { toJsonOptions } from '../../json/types';
 import type { JsonOptions, JsonStoreOptions } from '../../json/types';
 import { DocumentMissingError, StoreFormatError } from '../../tree/errors';
 
 /** @deprecated Use FileJsonStoreOptions with openOrCreateFileJsonStore. */
-export interface FileJsonOptions extends JsonOptions {
+export interface FileJsonOptions extends JsonOptions, SnapshotFormatOptions {
   lockTimeoutMs?: number | undefined;
 }
 
@@ -186,7 +189,11 @@ export async function openFileJson(
       if (current === undefined) {
         await replaceFile(
           path,
-          seedSnapshot({ initial: options?.initial, limits }),
+          seedSnapshot({
+            initial: options?.initial,
+            limits,
+            snapshotFormat: options?.snapshotFormat,
+          }),
         );
         markWritten();
       } else loadSnapshot(current, onScalar, limits);
@@ -206,10 +213,14 @@ export async function openFileJson(
       }),
     onScalar,
     limits,
+    undefined,
+    options?.snapshotFormat,
   );
 }
 
-export interface FileJsonStoreOptions extends JsonStoreOptions {
+export interface FileJsonStoreOptions
+  extends JsonStoreOptions,
+    SnapshotFormatOptions {
   /** Maximum time to wait for another writer, in milliseconds. Defaults to 5000. */
   lockTimeoutMs?: number | undefined;
 }
@@ -221,6 +232,7 @@ export async function openOrCreateFileJsonStore(
 ): Promise<AsyncJsonStoreView> {
   const settings = Object.assign(toJsonOptions(options), {
     lockTimeoutMs: options?.lockTimeoutMs,
+    snapshotFormat: options?.snapshotFormat,
   });
   return openFileJson(filePath, settings);
 }

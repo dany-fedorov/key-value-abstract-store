@@ -10,7 +10,10 @@ import {
   seedSnapshot,
   syncSnapshotJson,
 } from '../whole-tree-as-json-text';
-import type { SnapshotChange } from '../whole-tree-as-json-text';
+import type {
+  SnapshotChange,
+  SnapshotFormatOptions,
+} from '../whole-tree-as-json-text';
 import type { SyncJsonStoreView } from '../../json/store';
 import { toJsonOptions } from '../../json/types';
 import type { JsonOptions, JsonStoreOptions } from '../../json/types';
@@ -56,7 +59,7 @@ function writeTransaction<T>(db: SqliteDatabase, operation: () => T): T {
 export function openSqliteJson(
   db: SqliteDatabase,
   rootId: string,
-  options?: JsonOptions,
+  options?: JsonOptions & SnapshotFormatOptions,
 ): SyncJsonStoreView {
   const key = JSON.stringify(rootId);
   const onScalar = options?.onScalar;
@@ -127,10 +130,13 @@ export function openSqliteJson(
     },
     onScalar,
     limits,
+    options?.snapshotFormat,
   );
 }
 
-export interface SqliteJsonStoreOptions extends JsonStoreOptions {
+export interface SqliteJsonStoreOptions
+  extends JsonStoreOptions,
+    SnapshotFormatOptions {
   /** Document identifier within the supplied SQLite database. */
   documentId: string;
 }
@@ -140,7 +146,13 @@ export function openOrCreateSqliteJsonStore(
   db: SqliteDatabase,
   options: SqliteJsonStoreOptions,
 ): SyncJsonStoreView {
-  return openSqliteJson(db, options.documentId, toJsonOptions(options));
+  return openSqliteJson(
+    db,
+    options.documentId,
+    Object.assign(toJsonOptions(options), {
+      snapshotFormat: options.snapshotFormat,
+    }),
+  );
 }
 
 export const sqliteStorageAdapter = defineStorageAdapter({

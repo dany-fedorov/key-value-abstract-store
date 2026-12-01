@@ -165,20 +165,30 @@ test('snapshot byte limits use UTF-8 even in a UTF-16 SQLite database', () => {
   expect(store.readSnapshot(['x'])).toBe('🦊');
 });
 
-test('the file catalog adapter writes the exact format the SQLite catalog adapter can reopen', async () => {
-  const filePath = join(directory, 'transfer.json');
-  const file = await storageAdapters[
-    'file_node-fs_whole-tree-as-json-text'
-  ].open({ filePath });
-  await file.set(['items', 3], null);
-  const database = connect();
-  const options = { database, documentId: 'import' };
-  const sqlite = storageAdapters['sqlite_node-sqlite_whole-tree-as-json-text'];
-  sqlite.open(options);
-  database
-    .prepare('UPDATE kvas_json_roots SET snapshot = ? WHERE root_id = ?')
-    .run(await readFile(filePath, 'utf8'), JSON.stringify('import'));
-  const imported = sqlite.open(options);
-  expect(imported.readSnapshot(['items'])).toStrictEqual([, , , null]);
-  expect(imported.insertChildWithGeneratedKey(['items'], 'next')).toBe(4);
-});
+test.each(['v1', 'compact-v2'] as const)(
+  'SQLite can reopen a %s snapshot written by the file adapter',
+  async (snapshotFormat) => {
+    const filePath = join(directory, snapshotFormat + '-transfer.json');
+    const file = await storageAdapters[
+      'file_node-fs_whole-tree-as-json-text'
+    ].open({ filePath, snapshotFormat });
+    await file.set(['items', 3], null);
+    const database = connect();
+    const options = { database, documentId: 'import' };
+    const sqlite =
+      storageAdapters['sqlite_node-sqlite_whole-tree-as-json-text'];
+    sqlite.open(options);
+    database
+      .prepare('UPDATE kvas_json_roots SET snapshot = ? WHERE root_id = ?')
+      .run(await readFile(filePath, 'utf8'), JSON.stringify('import'));
+    const imported = sqlite.open(options);
+    expect(imported.readSnapshot(['items'])).toStrictEqual([, , , null]);
+    expect(imported.insertChildWithGeneratedKey(['items'], 'next')).toBe(4);
+    const persisted = database
+      .prepare('SELECT snapshot FROM kvas_json_roots')
+      .get() as { snapshot: string };
+    expect(JSON.parse(persisted.snapshot)[0]).toBe(
+      snapshotFormat === 'compact-v2' ? 2 : 1,
+    );
+  },
+);
