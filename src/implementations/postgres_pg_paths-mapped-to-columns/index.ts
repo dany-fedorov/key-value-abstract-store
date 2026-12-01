@@ -41,6 +41,10 @@ export interface PostgresColumnUpdate {
 export interface PostgresMappedColumns {
   /** Live, readable object branches and scalar leaves for the selected row. */
   readonly tree: AsyncReadableTree<string, PostgresMappedScalar, 'object'>;
+  /** Reads mapped leaves in the requested order from one row version. */
+  readColumns(
+    paths: readonly TreePath<string>[],
+  ): Promise<PostgresMappedScalar[] | undefined>;
   /** Updates an existing mapped leaf. SQL constraints and triggers apply. */
   setColumn(path: TreePath<string>, value: PostgresMappedScalar): Promise<void>;
   /** Updates one or more distinct mapped leaves atomically in a single UPDATE. */
@@ -158,14 +162,15 @@ export function openPostgresMappedColumns(
   }
 
   async function readRow(
-    field?: Field,
+    fields: readonly Field[] = [],
   ): Promise<Record<string, unknown> | undefined> {
+    const projection =
+      fields.map((field, index) => field.sql + ' AS v' + index).join(', ') ||
+      '1';
     const client = await pool.connect();
     try {
       const { rows } = await client.query(
-        `SELECT ${
-          field?.sql ?? '1'
-        } AS value FROM ${table} WHERE ${selector} LIMIT 2`,
+        `SELECT ${projection} FROM ${table} WHERE ${selector} LIMIT 2`,
         [keyValue],
       );
       if (rows.length > 1)
@@ -184,10 +189,10 @@ export function openPostgresMappedColumns(
     async inspect(path) {
       const node = lookup(path);
       if (!node) return { kind: 'missing' };
-      const row = await readRow(node.field);
+      const row = await readRow(node.field ? [node.field] : []);
       if (!row) return { kind: 'missing' };
       if (!node.field) return { kind: 'branch', branchKind: 'object' };
-      return { kind: 'leaf', value: storedValue(row['value'], node.field) };
+      return { kind: 'leaf', value: storedValue(row['v0'], node.field) };
     },
     async *keys(path) {
       const node = lookup(path);
@@ -226,7 +231,15 @@ export function openPostgresMappedColumns(
     }
     const fields = [...edits.keys()];
     const assignments = fields.map((field, i) => field.sql + ' = $' + (i + 2));
-    const returning = fields.map((field, i) => field.sql + ' AS v' + i);
+    const returning = fields.map(({ sql, type }, i) => {
+      // PostgreSQL already guarantees a native text value is representable.
+      // Retain the previous client-side validation for other storage types.
+      const returned =
+        type === 'text'
+          ? `CASE WHEN pg_typeof(${sql}) = 'pg_catalog.text'::regtype THEN NULL ELSE ${sql} END`
+          : sql;
+      return returned + ' AS v' + i;
+    });
     await transaction(
       pool,
       WRITE_TRANSACTION,
@@ -254,6 +267,22 @@ export function openPostgresMappedColumns(
 
   return {
     tree: createAsyncTreeFromDriver(driver),
+    async readColumns(paths) {
+      const fields = paths.map((path) => {
+        const field = lookup(path)?.field;
+        if (!field)
+          throw new TreePathError(
+            path,
+            'Only mapped scalar columns can be read',
+          );
+        return field;
+      });
+      const row = await readRow(fields);
+      return (
+        row &&
+        fields.map((field, index) => storedValue(row['v' + index], field))
+      );
+    },
     setColumn: (path, value) => setColumns([{ path, value }]),
     setColumns,
   };

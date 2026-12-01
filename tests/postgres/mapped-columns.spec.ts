@@ -206,3 +206,44 @@ test('rolls back when the application column has an incompatible SQL type', asyn
     ).rows,
   ).toEqual([{ age: 41 }]);
 });
+
+test('mapped columns can be read together in requested order', async () => {
+  const store = openPostgresMappedColumns(pool, options);
+  await expect(
+    store.readColumns([['active'], ['profile', 'name'], ['profile', 'age']]),
+  ).resolves.toEqual([false, null, 41]);
+  await expect(store.readColumns([['profile']])).rejects.toBeInstanceOf(
+    TreePathError,
+  );
+  const missing = openPostgresMappedColumns(pool, {
+    ...options,
+    keyValue: 'unknown',
+  });
+  await expect(missing.readColumns([['active']])).resolves.toBeUndefined();
+});
+
+test('writes validate native text columns without echoing the updated value', async () => {
+  let returned: Record<string, unknown>[] = [];
+  const observed = {
+    async connect() {
+      const client = await pool.connect();
+      return {
+        release: client.release.bind(client),
+        async query(sql: string, values?: unknown[]) {
+          const result = await client.query(sql, values);
+          if (sql.includes('UPDATE')) returned = result.rows;
+          return result;
+        },
+      };
+    },
+  };
+  const store = openPostgresMappedColumns(observed, options);
+  const text = 'x'.repeat(500_000);
+  await store.setColumn(['profile', 'name'], text);
+  expect(returned).toHaveLength(1);
+  expect(JSON.stringify(returned).length).toBeLessThan(256);
+  expect(await store.tree.inspectNode(['profile', 'name'])).toEqual({
+    kind: 'leaf',
+    value: text,
+  });
+});

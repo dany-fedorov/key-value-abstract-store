@@ -160,6 +160,8 @@ Changing the client for `row-per-node` reopens the same data. Install its schema
 
 **Mapped columns** work with an existing table and a unique row key. Provide literal paths, SQL column names, and column types (`text`, `integer` for int4, or `boolean`). The result exposes a readable generic tree and explicit column writes. SQL NULL is a present leaf. A missing row inspects as missing. Writes require the row to exist.
 
+Use `readColumns(paths)` to read multiple mapped values in one query. It returns values in the requested order, or `undefined` if the row is absent.
+
 ```ts
 const contacts = storageAdapters['postgres_pg_paths-mapped-to-columns'].open({
   pool, schema: 'public', table: 'contacts', keyColumn: 'id', keyValue: 42,
