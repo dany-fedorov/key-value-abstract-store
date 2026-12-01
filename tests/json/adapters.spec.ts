@@ -70,3 +70,47 @@ test('sync and async snapshot storage can share an opaque document without losin
   await expect(second.set(['items', 2, 'nested'], 3)).rejects.toThrow();
   expect(first.readSnapshot(['items', 2])).toBe('x');
 });
+
+test('snapshot views reuse a committed tree and keep failed edits out of the cache', async () => {
+  let saved = createJsonSnapshot({ seedIfMissing: { 'cache-probe': 0 } });
+  let failCommit = false;
+  function update<T>(edit: SnapshotEdit<T>): T {
+    const change = edit(saved);
+    if (failCommit) throw new Error('commit failed');
+    if (change.snapshot !== undefined) saved = change.snapshot;
+    return change.result;
+  }
+  const sync = createSyncJsonStoreFromSnapshotStorage({
+    read: () => saved,
+    update,
+  });
+  const asyncStore = createAsyncJsonStoreFromSnapshotStorage({
+    read: async () => saved,
+    update: async (edit) => update(edit),
+  });
+
+  const parse = jest.spyOn(JSON, 'parse');
+  const parsedSnapshots = () =>
+    parse.mock.calls.filter(([text]) => text.includes('"cache-probe"'));
+  try {
+    sync.set(['cache-probe'], 1);
+    parse.mockClear();
+    expect(sync.readSnapshot(['cache-probe'])).toBe(1);
+    expect(parsedSnapshots()).toHaveLength(0);
+
+    await asyncStore.set(['cache-probe'], 2);
+    parse.mockClear();
+    expect(await asyncStore.readSnapshot(['cache-probe'])).toBe(2);
+    expect(parsedSnapshots()).toHaveLength(0);
+
+    failCommit = true;
+    await expect(asyncStore.set(['cache-probe'], 3)).rejects.toThrow(
+      'commit failed',
+    );
+    parse.mockClear();
+    expect(await asyncStore.readSnapshot(['cache-probe'])).toBe(2);
+    expect(parsedSnapshots()).toHaveLength(0);
+  } finally {
+    parse.mockRestore();
+  }
+});

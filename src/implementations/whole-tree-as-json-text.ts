@@ -141,14 +141,36 @@ function textCodec(
   };
 }
 
-function snapshotReader<Snapshot>(codec: SnapshotCodec<Snapshot>) {
-  let cached: { snapshot: Snapshot; driver: SyncJsonDriver } | undefined;
-  return (snapshot: Snapshot): SyncJsonDriver => {
-    if (cached && codec.matches(cached.snapshot, snapshot))
-      return cached.driver;
-    const driver = codec.load(snapshot);
-    cached = { snapshot, driver };
-    return driver;
+type SnapshotState<Snapshot> = { snapshot: Snapshot; driver: SyncJsonDriver };
+type DriverEdit<T, Snapshot> = (
+  current: Snapshot,
+) => SnapshotChange<T, Snapshot> & { driver?: SyncJsonDriver };
+
+function snapshotCache<Snapshot>(codec: SnapshotCodec<Snapshot>) {
+  let cached: SnapshotState<Snapshot> | undefined;
+  return {
+    read(snapshot: Snapshot): SyncJsonDriver {
+      if (cached && codec.matches(cached.snapshot, snapshot))
+        return cached.driver;
+      const driver = codec.load(snapshot);
+      cached = { snapshot, driver };
+      return driver;
+    },
+    stage<T>(edit: DriverEdit<T, Snapshot>) {
+      let candidate: SnapshotState<Snapshot> | undefined;
+      return {
+        apply(current: Snapshot): SnapshotChange<T, Snapshot> {
+          candidate = undefined;
+          const { driver, ...change } = edit(current);
+          if (driver && change.snapshot !== undefined)
+            candidate = { snapshot: change.snapshot, driver };
+          return change;
+        },
+        commit() {
+          if (candidate) cached = candidate;
+        },
+      };
+    },
   };
 }
 
@@ -160,17 +182,23 @@ export function syncSnapshotJson(
 ): SyncJsonStoreView {
   const limits = resolveJsonStoreLimits(options);
   const codec = textCodec(onScalar, limits);
-  const parse = snapshotReader(codec);
-  const view = () => parse(read());
+  const cache = snapshotCache(codec);
+  const view = () => cache.read(read());
   const edits = snapshotEdits(codec, limits);
+  function mutate<T>(edit: DriverEdit<T, string>): T {
+    const staged = cache.stage(edit);
+    const result = update(staged.apply);
+    staged.commit();
+    return result;
+  }
   return syncJsonView(
     {
       inspect: (path) => view().inspect(path),
       keys: (path) => view().keys(path),
       readSubtree: (path) => view().readSubtree(path),
-      set: (path, node) => update(edits.set(path, node)),
-      delete: (path) => path.length > 0 && update(edits.delete(path)),
-      push: (path, node) => update(edits.push(path, node)),
+      set: (path, node) => mutate(edits.set(path, node)),
+      delete: (path) => path.length > 0 && mutate(edits.delete(path)),
+      push: (path, node) => mutate(edits.push(path, node)),
     },
     limits,
   );
@@ -200,9 +228,15 @@ export function asyncSnapshotView<Snapshot>(
   limits: ResolvedJsonStoreLimits,
   checkInput?: (node: JsonNode) => void,
 ): AsyncJsonStoreView {
-  const parse = snapshotReader(codec);
-  const view = async () => parse(await read());
+  const cache = snapshotCache(codec);
+  const view = async () => cache.read(await read());
   const edits = snapshotEdits(codec, limits, checkInput);
+  async function mutate<T>(edit: DriverEdit<T, Snapshot>): Promise<T> {
+    const staged = cache.stage(edit);
+    const result = await update(staged.apply);
+    staged.commit();
+    return result;
+  }
   return asyncJsonView(
     {
       async inspect(path) {
@@ -215,13 +249,13 @@ export function asyncSnapshotView<Snapshot>(
         return (await view()).readSubtree(path);
       },
       async set(path, node) {
-        return update(edits.set(path, node));
+        return mutate(edits.set(path, node));
       },
       async delete(path) {
-        return path.length > 0 && update(edits.delete(path));
+        return path.length > 0 && mutate(edits.delete(path));
       },
       async push(path, node) {
-        return update(edits.push(path, node));
+        return mutate(edits.push(path, node));
       },
     },
     limits,
@@ -236,14 +270,15 @@ function snapshotEdits<Snapshot>(
   function changed<T>(
     driver: SyncJsonDriver,
     result: T,
-  ): SnapshotChange<T, Snapshot> {
+  ): SnapshotChange<T, Snapshot> & { driver: SyncJsonDriver } {
     return {
       result,
+      driver,
       snapshot: codec.save(driver.readSubtree([])!),
     };
   }
   return {
-    set(path: Path<JsonKey>, node: JsonNode): SnapshotEdit<void, Snapshot> {
+    set(path: Path<JsonKey>, node: JsonNode): DriverEdit<void, Snapshot> {
       if (!path.length) throw new RootReplacementError();
       checkJsonPath(path, limits);
       const input = normalizeJsonNode(node, limits, path.length);
@@ -254,14 +289,14 @@ function snapshotEdits<Snapshot>(
         return changed(driver, undefined);
       };
     },
-    delete(path: Path<JsonKey>): SnapshotEdit<boolean, Snapshot> {
+    delete(path: Path<JsonKey>): DriverEdit<boolean, Snapshot> {
       checkJsonPath(path, limits);
       return (current) => {
         const driver = codec.load(current);
         return driver.delete(path) ? changed(driver, true) : { result: false };
       };
     },
-    push(path: Path<JsonKey>, node: JsonNode): SnapshotEdit<JsonKey, Snapshot> {
+    push(path: Path<JsonKey>, node: JsonNode): DriverEdit<JsonKey, Snapshot> {
       checkJsonPath(path, limits);
       const input = normalizeJsonNode(node, limits, path.length + 1);
       checkInput?.(input);
