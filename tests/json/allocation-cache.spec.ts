@@ -23,7 +23,7 @@ test('repeated object pushes avoid scanning sibling keys', () => {
   expect(scans).toBe(0);
 });
 
-test('deleting the maximum triggers one refresh and explicit keys update allocation', () => {
+test('repeated deletes of the maximum need only one index build and explicit keys update allocation', () => {
   const store = createMemoryJsonStore({
     seedIfMissing: { items: { '02': -1, '9': 1, '10': 2, '900': 3 } },
   });
@@ -37,12 +37,16 @@ test('deleting the maximum triggers one refresh and explicit keys update allocat
   let generated: unknown;
   let scans: number;
   try {
-    generated = [store.push(['items'], 5), store.push(['items'], 6)];
+    generated = Array.from({ length: 12 }, (_, index) => {
+      const key = store.push(['items'], index);
+      store.delete(['items', key]);
+      return key;
+    });
     scans = keys.mock.calls.length;
   } finally {
     keys.mockRestore();
   }
-  expect(generated).toEqual(['901', '902']);
+  expect(generated).toEqual(new Array<string>(12).fill('901'));
   expect(scans).toBe(1);
   expect(store.readSnapshot(['items', '900'])).toBe(3);
 });

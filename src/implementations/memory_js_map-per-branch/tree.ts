@@ -1,3 +1,4 @@
+import { createAllocationIndex } from './allocation-index';
 import { createKeyHistory } from './key-history';
 import {
   InvalidNodeError,
@@ -50,6 +51,7 @@ type BranchNode<K, L, B> = {
   children: Map<K, Node<K, L, B>>;
   /** Undefined after deleting the maximum. Null means no key participates. */
   maximumAllocationKey: K | null | undefined;
+  allocationIndex?: ReturnType<typeof createAllocationIndex<K>>;
   activeKeyIterators?: number;
   keyHistory?: ReturnType<typeof createKeyHistory<K>>;
   keyBytes: number;
@@ -220,6 +222,10 @@ export function createMemoryDriver<K, L, B>(
         if (parent.keyHistory.needsCompaction())
           parent.keyHistory = createKeyHistory(parent.children.keys());
       }
+      if (changesMembership && parent.allocationIndex) {
+        if (child === undefined) parent.allocationIndex.remove(key);
+        else parent.allocationIndex.add(key);
+      }
       parent.keyBytes += keyBytesDelta;
       parent.branchKind = branchKind;
       parent.maximumAllocationKey = maximumAllocationKey;
@@ -230,17 +236,16 @@ export function createMemoryDriver<K, L, B>(
   }
 
   function maximumAllocationKey(parent: BranchNode<K, L, B> | undefined) {
-    if (!parent) return null;
-    if (parent.maximumAllocationKey === undefined) {
-      let maximum: K | null = null;
-      if (selectAllocationKey) {
-        for (const key of parent.children.keys()) {
-          maximum = selectAllocationKey(maximum, key);
-        }
-      }
-      parent.maximumAllocationKey = maximum;
-    }
-    return parent.maximumAllocationKey;
+    if (!parent || !selectAllocationKey) return null;
+    if (parent.allocationIndex) return parent.allocationIndex.maximum();
+    if (parent.maximumAllocationKey !== undefined)
+      return parent.maximumAllocationKey;
+    // Pay for an index only when a branch's maximum has been removed.
+    parent.allocationIndex = createAllocationIndex(
+      parent.children.keys(),
+      selectAllocationKey,
+    );
+    return parent.allocationIndex.maximum();
   }
 
   function iterateKeys(branch: BranchNode<K, L, B>): IterableIterator<K> {

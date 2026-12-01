@@ -123,14 +123,30 @@ test('per-handle read limits apply to existing snapshots and selected key lists'
 });
 
 test('long equal-prefix decimal keys allocate and reuse the true maximum', async () => {
+  const documentId = rootId();
   const store = await openOrCreatePostgresJsonStore(pool, {
-    documentId: rootId(),
+    documentId,
   });
   const prefix = '9'.repeat(180);
   await store.set([prefix + '20'], 1);
   await store.set([prefix + '40'], 2);
   await store.set(['0' + prefix + '90'], 3);
   expect(await store.insertChildWithGeneratedKey([], 4)).toBe(prefix + '41');
+  const cached = () =>
+    pool.query(
+      'SELECT segment FROM kvas.long_decimal_maxima WHERE root_id = $1',
+      [JSON.stringify(documentId)],
+    );
+  expect((await cached()).rows).toEqual([
+    { segment: JSON.stringify(prefix + '41') },
+  ]);
+  const peer = await openOrCreatePostgresJsonStore(pool, { documentId });
+  await peer.set([prefix + '50'], 5);
+  expect((await cached()).rows).toEqual([
+    { segment: JSON.stringify(prefix + '50') },
+  ]);
+  await peer.delete([prefix + '50']);
+  expect((await cached()).rows).toEqual([]);
   await store.delete([prefix + '41']);
   await store.delete([prefix + '40']);
   expect(await store.insertChildWithGeneratedKey([], 5)).toBe(prefix + '21');

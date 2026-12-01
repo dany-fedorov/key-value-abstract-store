@@ -258,7 +258,7 @@ try {
 }
 ```
 
-Run `installPostgresSchema(pool)` before opening a root, using a role that can create the schema and indexes. Run it again when upgrading an existing database to add the generated-key index. On a large database, schedule the one-time index build to account for PostgreSQL's normal index-build locking. Root IDs support up to 1,024 bytes when JSON-encoded.
+Run `installPostgresSchema(pool)` before opening a root, using a role that can create the schema and indexes. Run it again when upgrading an existing database to install the generated-key index and long-key cache. On a large database, schedule the one-time index build to account for PostgreSQL's normal index-build locking. Root IDs support up to 1,024 bytes when JSON-encoded.
 
 KVAS queues same-document writes through the same pool before checking out a connection. `maxQueuedWrites` defaults to 128 and `writeQueueTimeoutMs` defaults to 5000. Writes lock the document in the database across processes. Set `lockTimeoutMs` and `statementTimeoutMs` to control individual statements, with defaults of 5000 and 30000. Configure the caller's pool acquisition timeout separately.
 
@@ -266,7 +266,7 @@ PostgreSQL and DynamoDB can reject a full write queue before validating the valu
 
 PostgreSQL key iteration collects a bounded list in one database snapshot and releases the connection before yielding keys. You can read a child through the same pool while consuming the iterator.
 
-The row-per-node writer reserves node IDs in batches. Grant the runtime role `USAGE` on the `kvas.nodes_id_seq` identity sequence if it uses a separate role from the schema owner.
+The row-per-node writer reserves node IDs in batches. Grant a separate runtime role `USAGE` on `kvas.nodes_id_seq` and read and write access to `kvas.long_decimal_maxima`. Apply the same document access policies to the cache table when using row-level security.
 
 If a connection fails during commit, the store can throw `PostgresCommitError`. Re-read the stored state before retrying a write.
 
