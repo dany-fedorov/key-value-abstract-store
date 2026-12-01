@@ -8,6 +8,7 @@ import { withDocumentAdmission, defaultPostgresSettings } from './admission';
 import type { PostgresSettings } from './admission';
 import { maximumDecimalKey } from './decimal-keys';
 import { normalizeJsonNode } from '../../json/codec';
+import { KvasError } from '../../core/kvas-errors';
 import {
   allocateJsonKey,
   jsonKindAfterInsert,
@@ -146,8 +147,17 @@ export function postgresWriter(
         const parent = await ensureBranch(client, path.slice(0, -1), key);
         validateJsonKey(branchKind(parent), key, path);
         const previous = await childNode(client, rootId, parent.id, key);
-        if (previous) await remove(client, previous.id);
-        await insertSubtree(client, rootId, parent.id, key, node);
+        if (previous?.tag === 'leaf' && node.kind === 'leaf') {
+          const updated = await client.query(
+            'UPDATE kvas.nodes SET payload = $3 WHERE root_id = $1 AND id = $2',
+            [rootId, previous.id, JSON.stringify(node.value)],
+          );
+          if (updated.rowCount !== 1)
+            throw new KvasError('KVAS scalar update affected no rows');
+        } else {
+          if (previous) await remove(client, previous.id);
+          await insertSubtree(client, rootId, parent.id, key, node);
+        }
         await inserted(client, parent, key);
       });
     },

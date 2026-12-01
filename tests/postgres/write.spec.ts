@@ -1,4 +1,8 @@
-import { leaf, openPostgresJson } from '../../src';
+import {
+  leaf,
+  openOrCreatePostgresJsonStore,
+  openPostgresJson,
+} from '../../src';
 import { postgresFixture } from './fixture';
 
 const { pool, rootId } = postgresFixture();
@@ -40,4 +44,23 @@ test('an existing root ignores the unused seed', async () => {
   };
   const store = await openPostgresJson(pool, id, options);
   expect(await store.get([])).toEqual({ kept: true });
+});
+
+test('overwriting a PostgreSQL leaf keeps its node ID', async () => {
+  const documentId = rootId();
+  const store = await openOrCreatePostgresJsonStore(pool, {
+    documentId,
+    seedIfMissing: { flag: true },
+  });
+  const readLeaf = async () =>
+    (
+      await pool.query(
+        "SELECT id::text, payload FROM kvas.nodes WHERE root_id = $1 AND tag = 'leaf'",
+        [JSON.stringify(documentId)],
+      )
+    ).rows[0];
+  const previous = await readLeaf();
+  await store.set(['flag'], false);
+  expect(await readLeaf()).toEqual({ id: previous?.['id'], payload: 'false' });
+  expect(await store.readSnapshot(['flag'])).toBe(false);
 });
