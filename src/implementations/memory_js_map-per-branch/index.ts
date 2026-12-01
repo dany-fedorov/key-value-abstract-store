@@ -8,6 +8,7 @@ import {
   enforceJsonLimit,
   jsonBudget,
   resolveJsonStoreLimits,
+  utf8Length,
 } from '../../json/limits';
 import {
   jsonKindAfterInsert,
@@ -48,6 +49,7 @@ export function memoryJsonDriver(
       rootKind: { type: 'object' },
       parentKind: jsonParentKind,
       validatePath: validateJsonPath,
+      measureKey: (key) => utf8Length(JSON.stringify(key)),
       validateKey: validateJsonKey,
       onInsert(kind, key) {
         const updated = jsonKindAfterInsert(kind, key);
@@ -86,8 +88,12 @@ export function memoryJsonDriver(
     },
     keys(path) {
       checkJsonPath(path, limits);
-      const budget = jsonBudget(limits);
-      return driver.keys(path, (key) => budget.visit(0, key));
+      return driver.keys(path, (count, bytes, keys) => {
+        if (count <= limits.maxNodes && bytes <= limits.maxBytes) return;
+        // Keep the first reported limit consistent with per-key validation.
+        const budget = jsonBudget(limits);
+        for (const key of keys()) budget.visit(0, key);
+      });
     },
     readSubtree(path) {
       checkJsonPath(path, limits);

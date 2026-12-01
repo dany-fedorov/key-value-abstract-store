@@ -71,3 +71,26 @@ test('an existing key iterable retains its keys through subsequent edits', () =>
   expect([...keys]).toEqual(['one', 'two']);
   expect([...tree.keys([])]).toEqual(['two', 'three']);
 });
+
+test('old and new key iterators preserve membership across repeated changes', () => {
+  const tree = memoryTree<string, number, 'dir'>({
+    rootKind: 'dir',
+    parentKind: () => 'dir',
+  });
+  tree.set(['first'], leaf(0));
+  tree.set(['second'], leaf(1));
+  const original = tree.childKeys();
+  tree.delete(['first']);
+  tree.set(['first'], leaf(2));
+  const afterReinsert = tree.childKeys();
+  for (let i = 0; i < 200; i++) {
+    tree.childKeys();
+    const key = 'temporary-' + i;
+    tree.set([key], leaf(i));
+    tree.delete([key]);
+  }
+  tree.set(['third'], leaf(3));
+  expect([...original]).toEqual(['first', 'second']);
+  expect([...afterReinsert]).toEqual(['second', 'first']);
+  expect([...tree.childKeys()]).toEqual(['second', 'first', 'third']);
+});

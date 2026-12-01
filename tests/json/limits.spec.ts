@@ -138,3 +138,28 @@ test('the depth limit can be raised for existing deep documents', () => {
   expect(store.readSnapshot(path)).toEqual({});
   expect(() => store.readSnapshot()).not.toThrow();
 });
+
+test('memory key iteration uses tracked byte and count limits after membership edits', () => {
+  const store = createMemoryJsonStore({ limits: { maxNodes: 2, maxBytes: 8 } });
+  store.set(['é'], 1);
+  store.set(['x'], 2);
+  const stringify = jest.spyOn(JSON, 'stringify');
+  try {
+    const keys = store.childKeys()[Symbol.iterator]();
+    expect(keys.next()).toEqual({ value: 'é', done: false });
+    expect(stringify).not.toHaveBeenCalled();
+    keys.return?.();
+  } finally {
+    stringify.mockRestore();
+  }
+  store.set(['extra'], 3);
+  expect(() => store.childKeys()).toThrow(
+    expect.objectContaining({ limit: 'maxNodes' }),
+  );
+  store.delete(['x']);
+  expect(() => store.childKeys()).toThrow(
+    expect.objectContaining({ limit: 'maxBytes' }),
+  );
+  store.delete(['é']);
+  expect([...store.childKeys()]).toEqual(['extra']);
+});
