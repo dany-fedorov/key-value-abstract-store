@@ -147,3 +147,46 @@ test('branch reads stay shallow and paged keys release their client on early ret
     await one.end();
   }
 });
+
+test('subtree hydration can use point lookups by globally unique node IDs', async () => {
+  const documentId = rootId();
+  await openOrCreatePostgresJsonStore(pool, {
+    documentId,
+    seedIfMissing: { group: { first: 1, second: 2 } },
+  });
+  const observed = {
+    async connect() {
+      const client = await pool.connect();
+      return {
+        release: client.release.bind(client),
+        async query(sql: string, args?: unknown[]) {
+          if (sql.includes('WITH RECURSIVE subtree')) {
+            const plan = await client.query(
+              'EXPLAIN (FORMAT JSON) ' + sql,
+              args,
+            );
+            const top = plan.rows[0]?.['QUERY PLAN'][0].Plan;
+            function pointLookups(node: {
+              'Index Name'?: string;
+              'Index Cond'?: string;
+              Plans?: typeof node[];
+            }): string[] {
+              const probes = /= bounded(?:_\d+)?\.id/.test(
+                node['Index Cond'] ?? '',
+              )
+                ? [node['Index Name'] ?? 'unknown']
+                : [];
+              return probes.concat((node.Plans ?? []).flatMap(pointLookups));
+            }
+            expect(pointLookups(top)).toEqual(['nodes_pkey', 'nodes_pkey']);
+          }
+          return client.query(sql, args);
+        },
+      };
+    },
+  };
+  const reader = postgresReader(observed, JSON.stringify(documentId));
+  expect(await reader.readSubtree(['group'])).toEqual(
+    encodeJson({ first: 1, second: 2 }),
+  );
+});

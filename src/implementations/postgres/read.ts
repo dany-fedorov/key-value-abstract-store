@@ -95,6 +95,8 @@ async function subtree(
   // Stop the recursive producer after one over-budget node/depth. Compute sizes from
   // metadata before sending any key or payload to the client. Correlated OFFSET 0
   // probes preserve indexed access to a small subtree in a much larger document.
+  // bounded IDs already belong to this document. Fetch by the global primary key
+  // so stale statistics cannot turn each fetch into a scan of the document index.
   const { rows } = await client.query(
     `WITH RECURSIVE subtree(id,depth) AS (
     SELECT $2::bigint,0
@@ -112,7 +114,7 @@ async function subtree(
       'segment',
     )},0) END) bytes
     FROM bounded CROSS JOIN LATERAL (
-      SELECT payload, segment, array_length FROM kvas.nodes WHERE root_id=$1 AND id=bounded.id OFFSET 0
+      SELECT payload, segment, array_length FROM kvas.nodes WHERE id=bounded.id OFFSET 0
     ) n
   ), checked AS (
     SELECT CASE WHEN nodes>$4 THEN 'maxNodes' WHEN depth>$3 THEN 'maxDepth' WHEN bytes>$5 THEN 'maxBytes'
@@ -121,7 +123,7 @@ async function subtree(
   SELECT checked.exceeded,n.id::text,n.parent_id::text, CASE WHEN n.id<>$2 THEN n.segment END AS segment,n.tag,n.payload,n.array_length::text
   FROM checked LEFT JOIN LATERAL (
     SELECT n.* FROM bounded CROSS JOIN LATERAL (
-      SELECT id,parent_id,segment,tag,payload,array_length FROM kvas.nodes WHERE root_id=$1 AND id=bounded.id OFFSET 0
+      SELECT id,parent_id,segment,tag,payload,array_length FROM kvas.nodes WHERE id=bounded.id OFFSET 0
     ) n WHERE checked.exceeded IS NULL OFFSET 0
   ) n ON true`,
     [
