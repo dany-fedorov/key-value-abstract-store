@@ -91,7 +91,20 @@ export function encodeJson(
 export function decodeJson(node: JsonNode): JsonValue {
   if (node.kind === 'leaf') return node.value;
   if (node.branchKind.type === 'array') {
-    const array = new Array<JsonValue>(node.branchKind.length);
+    const { length } = node.branchKind;
+    let array: JsonValue[];
+    if (length >= 4096 && node.entries.length * 8 < length) {
+      array = [];
+      // Establish the logical length through a distant own index to avoid
+      // reserving storage for every hole on engines with sparse arrays.
+      Object.defineProperty(array, length - 1, {
+        value: null,
+        configurable: true,
+      });
+      delete array[length - 1];
+    } else {
+      array = new Array<JsonValue>(length);
+    }
     for (const [key, child] of node.entries)
       array[key as number] = decodeJson(child);
     return array;

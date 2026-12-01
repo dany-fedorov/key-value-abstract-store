@@ -26,6 +26,22 @@ test('rejects values outside the JSON contract', () => {
   expect(Object.is(decodeJson(encodeJson(-0)), 0)).toBe(true);
 });
 
+test('materializes large sparse arrays with independent lengths and own entries', () => {
+  const length = 500_000;
+  const sparse = decodeJson(
+    branch({ type: 'array', length }, [[10, leaf(null)]]),
+  ) as JsonValue[];
+  expect(Array.isArray(sparse)).toBe(true);
+  expect(sparse).toHaveLength(length);
+  expect(Object.keys(sparse)).toEqual(['10']);
+  expect(sparse[10]).toBeNull();
+  sparse[length - 1] = 'mutable';
+  expect(sparse[length - 1]).toBe('mutable');
+  const empty = decodeJson(branch({ type: 'array', length }, []));
+  expect(empty).toHaveLength(length);
+  expect(Object.keys(empty as JsonValue[])).toEqual([]);
+});
+
 test('validates explicit branch length and stores literal keys as own properties', () => {
   expect(() =>
     normalizeJsonNode(branch({ type: 'array', length: 1 }, [[1, leaf(null)]])),
