@@ -13,7 +13,7 @@ console.log(await store.readSnapshot(['users', 'ada'])); // { theme: 'dark' }
 Use the same async TypeScript API with memory in tests and a file, SQLite, PostgreSQL, or DynamoDB in production. The generic tree API supports your own keys, branch metadata, and leaf values. [Generic trees and custom drivers](#generic-trees-and-custom-drivers)
 
 ```sh
-npm install key-value-abstract-store@^0.3.0
+npm install key-value-abstract-store@^0.4.0
 ```
 
 ## Examples
